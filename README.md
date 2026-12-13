@@ -23,13 +23,13 @@ Você precisa de um **Mac** com o **[Claude Code](https://claude.com/claude-code
 Abra o Terminal, cole e aperte Enter:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/defiphill/roteiro/main/instalar.sh | sh
+curl -fsSL https://raw.githubusercontent.com/agentephill/roteiro/main/instalar.sh | sh
 ```
 
 Na primeira vez, ele baixa o modelo de transcrição (~480 MB). Depois, nunca mais.
 
 > Prefere não mexer no Terminal? Abra o Claude Code e cole:
-> `Instala a skill deste repositório: github.com/defiphill/roteiro`
+> `Instala a skill deste repositório: github.com/agentephill/roteiro`
 
 ## Usar
 

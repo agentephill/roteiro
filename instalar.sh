@@ -1,8 +1,8 @@
 #!/bin/sh
 # Instala a skill "roteiro" no Claude Code (Mac).
-#   curl -fsSL https://raw.githubusercontent.com/defiphill/roteiro/main/instalar.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/agentephill/roteiro/main/instalar.sh | sh
 set -e
-REPO="${ROTEIRO_REPO:-defiphill/roteiro}"
+REPO="${ROTEIRO_REPO:-agentephill/roteiro}"
 DEST="$HOME/.claude/skills/roteiro"
 
 echo "Instalando a skill roteiro..."
