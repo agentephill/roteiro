@@ -2,7 +2,7 @@
 
 # Roteiro
 
-**Cole o link de um Reel que viralizou. O Claude assiste, desmonta e escreve o seu roteiro na mesma forma.**
+**Cole o link de um Reel que viralizou. O Claude assiste, separa o que é forma do que é conteúdo, e escreve um vídeo seu, com a sua história e a sua prova. Pega a forma, nunca as falas.**
 
 Funciona com Reels, TikToks, YouTube Shorts e vídeos do X. Roda no seu Mac: o vídeo não vai para nenhum site.
 
@@ -13,8 +13,10 @@ Funciona com Reels, TikToks, YouTube Shorts e vídeos do X. Roda no seu Mac: o v
 | | |
 |---|---|
 | 🎬 **Assiste** | Baixa o vídeo, transcreve a fala com o tempo de cada frase e marca cada corte, no segundo. |
-| 🧩 **Desmonta** | Mostra o raio-x: gancho, estrutura, ritmo dos cortes, texto na tela e chamada final. |
-| ✍️ **Escreve o seu** | Mesma estrutura, mesmo ritmo, mesmo tipo de gancho. O conteúdo é o seu, nunca as falas do outro. |
+| 🧩 **Separa** | Raio-x em dois blocos: a **forma** que você pode pegar (tipo de gancho, estrutura, ritmo, mecânica) e o **conteúdo** que é do autor (falas, piadas, personagens, números). |
+| 🎙 **Pergunta o que é seu** | Uma rodada de até 3 perguntas: o tema, uma história ou prova sua, e a chamada final. Sem prova, ele deixa um espaço `[teu número aqui]` em vez de inventar. |
+| 🔀 **Muda de propósito** | Sugere 3 desvios (outro gancho, outro cenário, outra virada) para o vídeo não virar cópia. Dá para misturar 2 Reels: a estrutura de um com o gancho do outro. |
+| ✍️ **Escreve e confere** | Roteiro em tabela, pronto para gravar, e um teste automático que aponta qualquer frase igual à do original. |
 
 ## Instalar (1 minuto)
 
@@ -39,22 +41,19 @@ Abra o Claude Code e cole o link com o pedido:
 https://www.instagram.com/reel/... escreve o meu sobre <seu tema>, na mesma forma
 ```
 
-Você recebe:
+Ele te faz até 3 perguntas e entrega o roteiro.
 
-**1. O raio-x do vídeo**
-> **Gancho:** um personagem dá uma ordem ao outro nos 3 primeiros segundos.
-> **Estrutura:** diálogo de 36 falas curtas, uma virada no meio, chamada no fim.
-> **Ritmo:** um corte a cada ~5 s, legenda grande em cada cena.
+**Antes e depois** (mesmo Reel de referência, tema "um agente que responde meus e-mails"):
 
-**2. O seu roteiro, pronto para gravar**
+| Versão antiga: troca o tema, copia o resto | Versão nova: usa a sua história |
+|---|---|
+| "A partir de hoje, a sua caixa de entrada é minha." *(repete a fala de abertura do original)* | "Segunda de manhã. 312 e-mails sem resposta." *(o seu resultado primeiro)* |
+| Os mesmos dois bonecos, a mesma cidade neon | A tela real da sua caixa de entrada |
+| Números inventados ("respondido às 8") | Os seus 41 rascunhos, e `[teu print aqui]` onde falta prova |
+| Virada igual à do original | Virada com a sua opinião: "ele não manda nada sozinho, e é por isso que funciona" |
+| 4 frases iguais às do original | Teste: nenhuma frase copiada |
 
-| Tempo | Fala | Na tela | Corte |
-|---|---|---|---|
-| 0–3 s | "A partir de hoje, quem responde teus e-mails sou eu." | Personagem A, close | — |
-| 3–5 s | "Você? E quem te mandou?" | Personagem B, assustado | corte |
-| … | … | … | … |
-
-<sub>Exemplo ilustrativo. O seu sai com o tamanho e o ritmo do vídeo que você mandar.</sub>
+<sub>Exemplo de um teste real. O seu sai com a sua história e o ritmo do vídeo que você mandar.</sub>
 
 ## Bom saber
 

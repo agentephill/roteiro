@@ -15,9 +15,9 @@ done
 
 mkdir -p "$DEST"
 if [ -n "$ROTEIRO_LOCAL" ]; then
-  cp "$ROTEIRO_LOCAL/skill/roteiro/SKILL.md" "$ROTEIRO_LOCAL/skill/roteiro/reel.sh" "$DEST/"
+  cp "$ROTEIRO_LOCAL/skill/roteiro/SKILL.md" "$ROTEIRO_LOCAL/skill/roteiro/reel.sh" "$ROTEIRO_LOCAL/skill/roteiro/checa.py" "$DEST/"
 else
-  for f in SKILL.md reel.sh; do
+  for f in SKILL.md reel.sh checa.py; do
     curl -fsSL "https://raw.githubusercontent.com/$REPO/main/skill/roteiro/$f" -o "$DEST/$f"
   done
 fi
