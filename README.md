@@ -26,7 +26,7 @@ Funciona com Reels, TikToks, YouTube Shorts e vídeos do X, de até 3 minutos.
 - Um **Mac** (só funciona no Mac).
 - O **[Claude Code](https://claude.com/claude-code)**, que pede um **plano pago do Claude (Pro ou acima)** ou créditos da API.
 - O **[Homebrew](https://brew.sh)**.
-- Uns **1,5 GB livres** no disco: o modelo de transcrição tem ~490 MB, e o resto são as ferramentas (ffmpeg, yt-dlp, whisper).
+- Uns **1 GB livre** no disco: o modelo de transcrição tem ~490 MB, e as ferramentas (ffmpeg, yt-dlp, whisper) ocuparam ~220 MB num Mac de teste. Num Mac sem Homebrew pode ser um pouco mais.
 
 ## Instalar (5 a 20 minutos na primeira vez)
 

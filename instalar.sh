@@ -37,7 +37,7 @@ command -v swiftc >/dev/null 2>&1 || { echo "ERRO: falta o swiftc (vem com as fe
 PASSO="conferir o espaco no disco"
 mkdir -p "$HOME/.cache/roteiro"
 FREE="$(df -Pk "$HOME/.cache/roteiro" | awk 'NR==2 {print int($4/1024)}')"
-[ "$FREE" -ge 1500 ] || { echo "ERRO: pouco espaco livre (${FREE} MB). Precisa de uns 1,5 GB (modelo ~490 MB + ferramentas)."; exit 1; }
+[ "$FREE" -ge 1000 ] || { echo "ERRO: pouco espaco livre (${FREE} MB). Precisa de uns 1 GB (modelo ~490 MB + ferramentas)."; exit 1; }
 
 for p in yt-dlp ffmpeg whisper-cpp; do
   PASSO="instalar $p pelo Homebrew"
