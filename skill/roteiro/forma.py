@@ -5,6 +5,9 @@
 #   python3 forma.py metrics <folder>                           writes metrics.json and ocr.txt, prints a summary
 #   python3 forma.py tempo <metrics.json> <fala.txt> [--srt out.srt]   does the new script fit?
 #   python3 forma.py html <entrega.md> <fala.txt> <out.html>    phone page with a teleprompter
+#   python3 forma.py nome <folder> <text> [--data] [.ext ...]   safe, new file name (no overwrite)
+#   python3 forma.py caminho <path as pasted>                   un-escape a dragged/pasted path
+import datetime
 import html as H
 import json
 import math
@@ -12,6 +15,8 @@ import os
 import re
 import statistics
 import sys
+import unicodedata
+import urllib.parse
 
 DEFAULT_WPS = 2.5  # typical speaking pace, used when the reference has no usable speech
 MAX_FRAMES = 22
@@ -72,8 +77,13 @@ def cmd_plan(dur, cuts_path, min_frames="10"):
         print(f"{t:.2f}")
 
 
-def cmd_layout(w, h):
+def cmd_layout(w, h, rotation="0"):
     w, h = int(w), int(h)
+    try:
+        if round(abs(float(rotation))) % 180 == 90:  # display matrix turns it: swap
+            w, h = h, w
+    except ValueError:
+        pass
     if w > h * 1.2:      # landscape
         print(640, 3, 4)
     elif h > w * 1.2:    # vertical (reels)
@@ -105,8 +115,12 @@ def parse_srt(path):
 def transcript_check(segs, dur, raw_text):
     reasons = []
     low = raw_text.lower()
+    w = words(raw_text)
     hits = sorted({h for h in HALLUCINATIONS if h in low})
-    if hits:
+    # a real video can end with "obrigado por assistir": only flag the stock lines when they
+    # are most of the text, or when there is almost no speech around them
+    stock = sum(low.count(h) * max(len(words(h)), 1) for h in hits)
+    if hits and (stock >= 0.5 * max(len(w), 1) or (dur >= 6 and len(w) / dur < 0.6)):
         reasons.append("frase típica de alucinação do whisper: " + ", ".join(hits))
     texts = [s[2].strip().lower() for s in segs if s[2].strip()]
     run = best = 1
@@ -115,7 +129,6 @@ def transcript_check(segs, dur, raw_text):
         best = max(best, run)
     if best >= 3:
         reasons.append("a mesma frase se repete %d vezes seguidas" % best)
-    w = words(raw_text)
     tags = len(TAG.findall(raw_text))
     if dur >= 6 and len(w) / dur < 0.6:
         reasons.append("só %.2f palavras por segundo: provavelmente música ou quase sem fala" % (len(w) / dur))
@@ -433,9 +446,9 @@ def md_to_html(md):
             flush()
         if not st:
             flush()
-        elif st.startswith("#"):
+        elif re.match(r"^#{1,3} ", st):  # "#hashtag" stays text
             flush()
-            lvl = min(len(st) - len(st.lstrip("#")), 3)
+            lvl = len(st) - len(st.lstrip("#"))
             out.append(f"<h{lvl}>{inline(st.lstrip('#').strip())}</h{lvl}>")
         elif re.match(r"^([-*]|\d+[.)])\s+", st):
             if para:
@@ -499,10 +512,45 @@ def cmd_html(md_path, fala_path, out_path):
     print(f"pagina salva: {out_path}")
 
 
+# ---------- safe names and pasted paths ----------
+def slugify(text):
+    t = unicodedata.normalize("NFKD", text.casefold())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    t = re.sub(r"[^a-z0-9]+", "-", t).strip("-")
+    return t[:50].strip("-") or "roteiro"
+
+
+def cmd_nome(folder, text, *rest):
+    """Prints <folder>/<slug> (no extension) such that no <slug><ext> exists yet: -2, -3..."""
+    exts = [e if e.startswith(".") else "." + e for e in rest if e != "--data"]
+    exts = [e for e in exts if re.fullmatch(r"\.[a-z0-9]{1,5}", e)] or [""]
+    slug = slugify(text)
+    if "--data" in rest:
+        slug = datetime.date.today().isoformat() + "-" + slug
+    folder = os.path.abspath(os.path.expanduser(folder))
+    os.makedirs(folder, exist_ok=True)
+    base, n = slug, 1
+    while any(os.path.exists(os.path.join(folder, base + e)) for e in exts):
+        n += 1
+        base = f"{slug}-{n}"
+    print(os.path.join(folder, base))
+
+
+def cmd_caminho(arg):
+    s = arg.strip()
+    if len(s) > 1 and s[0] == s[-1] and s[0] in "'\"":
+        s = s[1:-1]
+    if s.startswith("file://"):
+        s = urllib.parse.unquote(s[7:])
+    s = re.sub(r"\\(.)", r"\1", s)  # shell escapes from Finder: "Meu\ Reel.mp4"
+    print(os.path.expanduser(s))
+
+
 if __name__ == "__main__":
-    cmds = {"plan": cmd_plan, "layout": cmd_layout, "metrics": cmd_metrics, "tempo": cmd_tempo, "html": cmd_html}
+    cmds = {"plan": cmd_plan, "layout": cmd_layout, "metrics": cmd_metrics, "tempo": cmd_tempo, "html": cmd_html,
+            "nome": cmd_nome, "caminho": cmd_caminho}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
-        sys.exit("uso: python3 forma.py plan|layout|metrics|tempo|html ... (veja o topo do arquivo)")
+        sys.exit("uso: python3 forma.py plan|layout|metrics|tempo|html|nome|caminho ... (veja o topo do arquivo)")
     try:
         sys.exit(cmds[sys.argv[1]](*sys.argv[2:]) or 0)
     except TypeError as e:

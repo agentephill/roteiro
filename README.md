@@ -36,7 +36,7 @@ Abra o Terminal, cole e aperte Enter:
 curl -fsSL https://raw.githubusercontent.com/agentephill/roteiro/main/instalar.sh | sh
 ```
 
-O tempo depende da sua internet e do que você já tem: o Homebrew instala ffmpeg, yt-dlp e whisper, e o modelo de transcrição (~490 MB) é baixado uma vez só. Se a internet cair, rode o mesmo comando de novo: o download continua de onde parou. Ele só escreve **Pronto** quando tudo está no lugar; se algo falhar, ele diz em que passo parou.
+O tempo depende da sua internet e do que você já tem: o Homebrew instala ffmpeg, yt-dlp e whisper, e o modelo de transcrição (~490 MB) é baixado uma vez só. Se a internet cair, rode o mesmo comando de novo: o download continua de onde parou. Ele só escreve **Pronto** quando tudo está no lugar; se algo falhar, ele diz em que passo parou. A leitura do texto da tela é opcional: se ela não instalar, ele avisa e o resto funciona.
 
 > Prefere não mexer no Terminal? Abra o Claude Code e cole:
 > `Instala a skill deste repositório: github.com/agentephill/roteiro`
@@ -60,7 +60,8 @@ Outros pedidos:
 **O que você recebe**
 
 - O roteiro em tabela (`Tempo | Fala | Na tela | Corte`), 3 ganchos para testar, a legenda do post, o primeiro comentário e a palavra-chave.
-- Na Mesa, em `roteiros/`: uma página `.html` com o roteiro em letra grande e um teleprompter (rola sozinho, play/pausa, velocidade). Mande por AirDrop para o celular e grave lendo. Ao lado, a legenda `.srt` no ritmo da referência.
+- Na Mesa, em `roteiros/`: uma página `.html` com o roteiro em letra grande e um teleprompter (rola sozinho, play/pausa, velocidade). Ao lado, a legenda `.srt` no ritmo da referência.
+- **Para gravar lendo no iPhone:** coloque o `.html` no iCloud Drive (ou mande por AirDrop e salve em Arquivos), abra no app **Arquivos**, toque em compartilhar e escolha **Safari**. A pré-visualização do Arquivos não roda o teleprompter.
 
 **Antes e depois** (mesmo Reel de referência, tema "um agente que responde meus e-mails"):
 
@@ -83,8 +84,8 @@ Outros pedidos:
 
 ## Bom saber
 
-- **Reel privado ou que pede login:** ele avisa. Baixe o vídeo pelo celular ou pelo navegador e **arraste o arquivo para a janela do Claude Code** (ou cole o caminho do arquivo) no lugar do link.
-- **Vídeo de mais de 3 minutos:** o download é recusado. A skill é feita para vídeos curtos.
+- **Reel privado ou que pede login:** ele avisa. Baixe o vídeo pelo celular ou pelo navegador e **arraste o arquivo para a janela do Claude Code** (ou cole o caminho do arquivo) no lugar do link. Vídeo gravado em pé no iPhone (`.MOV`) também serve.
+- **Vídeo de mais de 3 minutos:** o download é recusado. A skill é feita para vídeos curtos. Se você mandar um arquivo seu mais longo, ele pergunta antes de analisar (até 10 minutos, demora mais).
 - **O download falhou de repente:** os sites mudam. Rode `brew upgrade yt-dlp` e tente de novo.
 - **Vídeo sem fala ou só com música:** ele avisa que a transcrição não é confiável e trabalha com os cortes, o texto na tela e a legenda.
 - **O teste de cópia** aponta qualquer trecho de 4 palavras ou mais em sequência igual à fala, ao texto na tela ou à legenda do original (também quando o original é em outra língua: ele compara com a tradução). É uma checagem automática, **não é garantia jurídica**.

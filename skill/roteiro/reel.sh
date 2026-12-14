@@ -12,7 +12,8 @@ SRC="$1"
 NMIN="${2:-10}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 MODEL="${ROTEIRO_MODEL:-$HOME/.cache/roteiro/ggml-small.bin}"
-MAXDUR=180
+MAXDUR=180          # downloads, and local files unless the user agreed to a longer one
+LOCALMAX=600        # hard limit for local files with ROTEIRO_ACEITA_LONGO=1
 PY="python3 -I -X utf8"
 
 D=""; CHILD=""; KEEP=0
@@ -42,8 +43,18 @@ mkdir "$D/frames"
 FREE="$(df -Pk "$D" | awk 'NR==2 {print int($4/1024)}')"
 [ "${FREE:-0}" -ge 500 ] || die "pouco espaco livre no disco (${FREE:-?} MB)." "libere pelo menos 500 MB e tente de novo"
 
+# A path dragged from Finder can arrive as Meu\ Reel.mp4, in quotes, as file://..., or with ~.
+# The argument is only ever used as data (never run), so just try the cleaned-up forms.
+case "$SRC" in http://*|https://*) ;; *)
+  if [ ! -f "$SRC" ]; then
+    ALT="$($PY "$HERE/forma.py" caminho "$SRC" || true)"
+    if [ -n "$ALT" ] && [ -f "$ALT" ]; then SRC="$ALT"; fi
+  fi ;;
+esac
+
 if [ -f "$SRC" ]; then
   V="$SRC"   # the user's own file: read it, never delete it
+  case "$V" in /*) ;; *) V="$(cd -- "$(dirname -- "$V")" && pwd)/$(basename -- "$V")"; SRC="$V" ;; esac  # no leading "-" for ffmpeg
   echo "author: (arquivo local) | caption: (nenhuma)"
   : > "$D/info.txt"
 else
@@ -51,7 +62,7 @@ else
   case "$SRC" in http://*|https://*) ;; *) die "isto nao e um link nem um arquivo que existe: $SRC" "cole o link inteiro (comeca com https://) ou o caminho do arquivo" 1 ;; esac
   if ! run yt-dlp --no-playlist --no-warnings --no-progress \
       --match-filter "duration<=?$MAXDUR" \
-      -f "bv*[height<=?720]+ba/b[height<=?720]" --merge-output-format mp4 \
+      -f "bv*[height<=?720]+ba/b[height<=?720]/b" -S "res:720" --merge-output-format mp4 \
       --max-filesize 150M --write-info-json -o "$D/video.%(ext)s" -- "$SRC" >"$D/dl.log" 2>&1; then
     echo "ERRO: nao consegui baixar este video."
     if grep -qiE "log ?in|cookies|private|rate[- ]?limit|too many requests|429|checkpoint|restricted" "$D/dl.log"; then
@@ -92,6 +103,9 @@ fi
 VS="$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$V" 2>/dev/null | head -1 || true)"
 [ -n "$VS" ] || die "o arquivo nao tem imagem de video (ou nao e um video)." "confira o arquivo e tente de novo"
 W="${VS%%,*}"; HH="${VS#*,}"; HH="${HH%%,*}"
+# a vertical iPhone .MOV is stored landscape with a 90-degree display matrix
+ROT="$( { ffprobe -v error -select_streams v:0 -show_entries stream_side_data=rotation -of csv=p=0 "$V" 2>/dev/null;
+          ffprobe -v error -select_streams v:0 -show_entries stream_tags=rotate -of csv=p=0 "$V" 2>/dev/null; } | grep -E '^-?[0-9.]+$' | head -1 || true)"
 DUR="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$V" 2>/dev/null || true)"
 case "$DUR" in ''|N/A|*[!0-9.]*)
   DUR="$(ffprobe -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 "$V" 2>/dev/null | head -1 || true)" ;;
@@ -102,6 +116,14 @@ DSEC="${DUR%.*}"
 [ "$DSEC" -ge 1 ] || die "o video tem menos de 1 segundo." "confira o arquivo"
 if [ "$V" != "$SRC" ] && [ "$DSEC" -gt "$MAXDUR" ]; then
   die "o video tem mais de 3 minutos. A skill analisa so videos curtos." "mande um video de ate 3 minutos"
+fi
+if [ "$V" = "$SRC" ] && [ "$DSEC" -gt "$MAXDUR" ]; then
+  if [ "${ROTEIRO_ACEITA_LONGO:-}" != 1 ]; then
+    die "o arquivo tem $((DSEC / 60)) min $((DSEC % 60)) s; a skill foi feita para videos de ate 3 minutos." "pergunte se a pessoa quer analisar assim mesmo (demora mais). Se sim, rode de novo com ROTEIRO_ACEITA_LONGO=1 (limite: 10 minutos)" 4
+  elif [ "$DSEC" -gt "$LOCALMAX" ]; then
+    die "o arquivo tem mais de 10 minutos." "corte o trecho que interessa (ate 3 minutos) e passe esse arquivo"
+  fi
+  echo "aviso: video longo ($DSEC s), a analise demora mais."
 fi
 echo "duration=$DUR" >> "$D/info.txt"
 
@@ -122,7 +144,7 @@ while read -r T; do
 done < "$D/plan.txt"
 rm -f "$D/plan.txt"
 [ -s "$D/frames/index.txt" ] || die "nao consegui tirar nenhum quadro do video." "o arquivo pode estar corrompido: baixe de novo"
-set -- $($PY "$HERE/forma.py" layout "$W" "$HH")
+set -- $($PY "$HERE/forma.py" layout "$W" "$HH" "${ROT:-0}")
 run ffmpeg -nostdin -loglevel error -y -pattern_type glob -i "$D/frames/[0-9]*.jpg" \
   -vf "scale=$1:-2,tile=${2}x${3}:padding=6:color=white" -q:v 3 "$D/sheet%d.jpg" || true
 PER=$(( $2 * $3 ))
@@ -130,9 +152,9 @@ PER=$(( $2 * $3 ))
 # --- text on screen (macOS Vision, on this Mac)
 OCRBIN="${ROTEIRO_OCR_BIN:-$HERE/ocr}"
 if [ -x "$OCRBIN" ]; then
-  run "$OCRBIN" "$D"/frames/[0-9]*.jpg > "$D/ocr.raw" 2>"$D/ocr.log" || { rm -f "$D/ocr.raw"; echo "ocr=falhou" >> "$D/info.txt"; }
+  run "$OCRBIN" "$D"/frames/[0-9]*.jpg > "$D/ocr.raw" 2>"$D/ocr.log" || { rm -f "$D/ocr.raw"; echo "ocr=o leitor de texto falhou; rode o instalador de novo (precisa de xcode-select --install)" >> "$D/info.txt"; }
 elif command -v swift >/dev/null 2>&1; then
-  run swift "$HERE/ocr.swift" "$D"/frames/[0-9]*.jpg > "$D/ocr.raw" 2>"$D/ocr.log" || { rm -f "$D/ocr.raw"; echo "ocr=falhou" >> "$D/info.txt"; }
+  run swift "$HERE/ocr.swift" "$D"/frames/[0-9]*.jpg > "$D/ocr.raw" 2>"$D/ocr.log" || { rm -f "$D/ocr.raw"; echo "ocr=o leitor de texto falhou; rode o instalador de novo (precisa de xcode-select --install)" >> "$D/info.txt"; }
 else
   echo "ocr=indisponivel (sem o leitor de texto: rode o instalador de novo)" >> "$D/info.txt"
 fi

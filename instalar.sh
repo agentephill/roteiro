@@ -1,7 +1,8 @@
 #!/bin/sh
 # Instala a skill "roteiro" no Claude Code (Mac).
 #   curl -fsSL https://raw.githubusercontent.com/agentephill/roteiro/main/instalar.sh | sh
-# Para se qualquer passo falhar. So escreve "Pronto" quando tudo estiver no lugar.
+# Para se qualquer passo obrigatorio falhar. So escreve "Pronto" quando tudo estiver no lugar.
+# O leitor de texto da tela (OCR) e opcional: se nao compilar, avisa e segue.
 set -eu
 REPO="${ROTEIRO_REPO:-agentephill/roteiro}"
 DEST="$HOME/.claude/skills/roteiro"
@@ -32,7 +33,6 @@ PASSO="conferir o Mac"
 xcode-select -p >/dev/null 2>&1 || { echo "ERRO: faltam as ferramentas de linha de comando da Apple. Rode: xcode-select --install"; exit 1; }
 command -v brew >/dev/null 2>&1 || { echo "ERRO: falta o Homebrew. Instale em https://brew.sh e rode este comando de novo."; exit 1; }
 python3 -c 'import json' >/dev/null 2>&1 || { echo "ERRO: o python3 nao abre. Rode: xcode-select --install"; exit 1; }
-command -v swiftc >/dev/null 2>&1 || { echo "ERRO: falta o swiftc (vem com as ferramentas da Apple). Rode: xcode-select --install"; exit 1; }
 
 PASSO="conferir o espaco no disco"
 mkdir -p "$HOME/.cache/roteiro"
@@ -64,12 +64,22 @@ done
 
 PASSO="compilar o leitor de texto da tela (Vision, roda so no Mac)"
 echo "Compilando o leitor de texto da tela..."
-swiftc -O "$STAGE/ocr.swift" -o "$STAGE/ocr"
+OCR_OK=1
+if ! command -v swiftc >/dev/null 2>&1; then
+  OCR_OK=0; echo "AVISO: falta o swiftc; a skill funciona, mas sem ler o texto da tela."
+elif ! swiftc -O "$STAGE/ocr.swift" -o "$STAGE/ocr"; then
+  OCR_OK=0; echo "AVISO: o leitor de texto da tela nao compilou; a skill funciona, mas sem ler o texto da tela."
+fi
 
 PASSO="copiar a skill para $DEST"
 mkdir -p "$DEST"
-for f in $FILES ocr; do cp "$STAGE/$f" "$DEST/$f"; done
-chmod +x "$DEST/reel.sh" "$DEST/ocr"
+for f in $FILES; do cp "$STAGE/$f" "$DEST/$f"; done
+chmod +x "$DEST/reel.sh"
+if [ "$OCR_OK" = 1 ]; then
+  cp "$STAGE/ocr" "$DEST/ocr"; chmod +x "$DEST/ocr"
+else
+  rm -f "$DEST/ocr"   # no stale reader from an older install
+fi
 
 PASSO="baixar o modelo de transcricao"
 sha() { shasum -a 1 "$1" | cut -d' ' -f1; }
@@ -92,9 +102,9 @@ fi
 
 PASSO="conferir a instalacao"
 for f in $FILES; do [ -s "$DEST/$f" ] || { echo "ERRO: falta $DEST/$f"; exit 1; }; done
-[ -x "$DEST/ocr" ] || { echo "ERRO: falta o leitor de texto $DEST/ocr"; exit 1; }
 [ -s "$MODEL" ] || { echo "ERRO: falta o modelo $MODEL"; exit 1; }
 mkdir -p "$HOME/.claude/roteiro/formas"
 
 echo ""
+[ "$OCR_OK" = 1 ] || echo "(Sem o leitor de texto da tela. Para ter, rode: xcode-select --install, e depois este instalador de novo.)"
 echo "Pronto. Abra o Claude Code, cole o link de um Reel e escreva: escreve o meu na mesma forma."
