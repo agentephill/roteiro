@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 # Numbers for the "form" of a short video, and the delivery helpers.
-#   python3 forma.py plan <dur> <cuts.txt> [min_frames]        frame times, one per line
+#   python3 forma.py plan <dur> <beats.txt> [min_frames]       frame times, one per line
+#   python3 forma.py poucos <dur> <cuts.txt>                    exit 0 if there are too few cuts for the duration
+#   python3 forma.py precisa-pausas <folder>                    exit 0 if silencedetect found no pause inside the speech
+#   python3 forma.py beats <folder>                             writes beats.txt/beats.json (cuts, soft cuts, text changes)
 #   python3 forma.py layout <width> <height>                    tile width, columns, rows
 #   python3 forma.py metrics <folder>                           writes metrics.json and ocr.txt, prints a summary
 #   python3 forma.py tempo <metrics.json> <fala.txt> [--srt out.srt]   does the new script fit?
@@ -168,8 +171,11 @@ def first_sentence_end(segs, silences):
             k += len(words(tok))
             if re.search(r"[.!?…。！？]$", tok):
                 est = a + (b - a) * k / n
-                near = [s for s, e in silences if abs(s - est) <= 1.0]
-                return min(near, key=lambda s: abs(s - est)) if near else est
+                # whisper often ends a segment after the pause: snap to a pause that contains the
+                # estimate, ends just before it, or starts within 1 s of it
+                near = [(s, e) for s, e in silences if s - 1.0 <= est <= min(e, s + 30) + 0.3]
+                dist = lambda p: 0 if p[0] <= est <= p[1] else min(abs(est - p[0]), abs(est - p[1]))
+                return min(near, key=dist)[0] if near else est
     first = next(((a, b) for a, b, t in segs if words(t)), None)
     return first[1] if first else None
 
@@ -244,6 +250,154 @@ def format_ocr(raw_path, frames):
     return lines, len(by_file)
 
 
+# ---------- beats: where the video changes, also when there is no hard cut ----------
+STRENGTH = {"corte": 3, "corte suave": 2, "texto": 1}
+
+
+def few_cuts(dur, n):
+    return n < dur / 6.0          # on average, a shot longer than 6 s
+
+
+def cmd_poucos(dur, cuts_path):
+    dur = float(dur)
+    return 0 if few_cuts(dur, len(read_cuts(cuts_path, dur))) else 1
+
+
+def norm_words(text):
+    t = unicodedata.normalize("NFKD", text.casefold())
+    return [w for w in words("".join(c for c in t if not unicodedata.combining(c)))]
+
+
+def jaccard(a, b):
+    if not a and not b:
+        return 1.0
+    return len(a & b) / len(a | b)
+
+
+def text_beats(raw_path, n_frames, step, dur):
+    """Times where the text on screen changes to a new text that stays at least 1 s."""
+    states = [frozenset() for _ in range(n_frames)]
+    texts = ["" for _ in range(n_frames)]
+    try:
+        for line in open(raw_path, encoding="utf-8", errors="replace"):
+            if "\t" not in line:
+                continue
+            f, t = line.rstrip("\n").split("\t", 1)
+            m = re.match(r"(\d+)", os.path.basename(f))
+            if m and 1 <= int(m.group(1)) <= n_frames:
+                k = int(m.group(1)) - 1
+                states[k] = states[k] | frozenset(norm_words(t))
+                texts[k] = (texts[k] + " " + " ".join(t.split())).strip()
+    except OSError:
+        return []
+    groups = []   # [start index, end index, state, text]
+    for k, st in enumerate(states):
+        if groups and jaccard(groups[-1][2], st) >= 0.5:
+            groups[-1][1] = k
+        else:
+            groups.append([k, k, st, texts[k]])
+    stable = [g for g in groups if g[1] - g[0] + 1 >= max(2, round(1.0 / step))]
+    out, prev = [], None
+    for g in stable:
+        t = g[0] * step
+        if g[2] and prev is not None and jaccard(prev, g[2]) < 0.5 and 0.5 < t < dur - 0.5:
+            out.append((t, g[3], g[2]))
+        if g[2]:
+            prev = g[2]
+        elif prev is None:
+            prev = frozenset()
+    return out
+
+
+def cmd_beats(folder):
+    j = lambda *p: os.path.join(folder, *p)
+    info = read_kv(j("info.txt"))
+    dur = float(info.get("duration", "0") or 0)
+    cuts = read_cuts(j("cuts.txt"), dur)
+    res = {"fallback": False, "method": "cortes (mudança de imagem)", "list": []}
+    found = [(t, "corte", "") for t in cuts]
+    if few_cuts(dur, len(cuts)):
+        res["fallback"] = True
+        res["reason"] = f"só {len(cuts)} corte(s) em {dur:.1f}s: procurei cortes suaves e mudanças do texto na tela"
+        found += [(t, "corte suave", "") for t in read_cuts(j("soft.txt"), dur)]
+        n = int(info.get("dense_frames", "0") or 0)
+        step = float(info.get("dense_step", "0.5") or 0.5)
+        tb = text_beats(j("dense.raw"), n, step, dur) if n else []
+        if not n:
+            res["note"] = "sem leitura densa do texto na tela (leitor de texto indisponível)"
+        try:
+            spoken = set(norm_words(open(j("transcript.txt"), encoding="utf-8").read()))
+        except OSError:
+            spoken = set()
+        if len(tb) >= 4 and spoken:
+            gaps = [b[0] - a[0] for a, b in zip(tb, tb[1:])]
+            like = sum(1 for _, _, st in tb if st and len(st & spoken) / len(st) >= 0.6)
+            if statistics.median(gaps) < 2.0 and like >= 0.7 * len(tb):
+                res["note"] = "o texto na tela parece legenda da fala (muda a cada poucas palavras): não usei como batida"
+                tb = []
+        found += [(t, "texto", txt) for t, txt, _ in tb]   # txt: quick rough reading, see ocr.txt
+        used = sorted({by for _, by, _ in found}, key=lambda b: -STRENGTH[b])
+        names = {"corte": "cortes", "corte suave": "cortes suaves (mudança de imagem menor)",
+                 "texto": f"mudança do texto na tela (lido a cada {step:g} s)"}
+        res["method"] = " + ".join(names[b] for b in used) if used else "nenhuma mudança encontrada: um plano só"
+    beats = []
+    for t, by, txt in sorted(found):
+        if beats and t - beats[-1]["t"] < 0.6:
+            if STRENGTH[by] > STRENGTH[beats[-1]["by"]]:
+                beats[-1] = {"t": t, "by": by, "text": txt}
+            continue
+        beats.append({"t": t, "by": by, "text": txt})
+    res["list"] = [{"t": num(b["t"]), "by": b["by"], **({"text_rough": b["text"][:80]} if b["text"] else {})} for b in beats]
+    with open(j("beats.txt"), "w", encoding="utf-8") as f:
+        f.write("".join(f"{b['t']:.2f}\n" for b in beats))
+    with open(j("beats.json"), "w", encoding="utf-8") as f:
+        json.dump(res, f, ensure_ascii=False)
+
+
+# ---------- pauses when music hides the silences ----------
+def speech_span(segs):
+    real = [s for s in segs if words(s[2])]
+    return (real[0][0], real[-1][1]) if real else None
+
+
+def cmd_precisa_pausas(folder):
+    segs = parse_srt(os.path.join(folder, "transcript.srt"))
+    span = speech_span(segs)
+    if not span or sum(len(words(s[2])) for s in segs) < 8:
+        return 1
+    inside = [x for x in parse_silences(os.path.join(folder, "silence.log")) if span[0] + 0.2 < x[0] and x[1] < span[1] - 0.2]
+    return 1 if inside else 0
+
+
+def word_gap_pauses(path):
+    """Pauses from whisper's word timing (DTW): a gap of 0.75 s or more between two words."""
+    try:
+        jd = json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    pts = []
+    for seg in jd.get("transcription", []):
+        for tk in seg.get("tokens", []):
+            t = tk.get("t_dtw", -1)
+            if t is None or t < 0 or tk.get("text", "").startswith("[_") or not words(tk.get("text", "")):
+                continue
+            pts.append(t / 100.0)
+    if len(pts) < 4:
+        return None
+    out = []
+    for a, b in zip(pts, pts[1:]):
+        if b - a >= 0.75:
+            s0, e0 = a + 0.25, b - 0.1
+            if e0 - s0 >= 0.4:
+                out.append((s0, e0))
+    return out
+
+
+def srt_gap_pauses(segs):
+    real = [s for s in segs if words(s[2])]
+    return [(a[1], b[0]) for a, b in zip(real, real[1:]) if b[0] - a[1] >= 0.4]
+
+
 def cmd_metrics(folder):
     j = lambda *p: os.path.join(folder, *p)
     info = read_kv(j("info.txt"))
@@ -262,6 +416,15 @@ def cmd_metrics(folder):
         "median_s": num(statistics.median(shots)), "average_s": num(sum(shots) / len(shots)),
         "shortest_s": num(min(shots)), "longest_s": num(max(shots)),
     }
+    try:
+        bj = json.load(open(j("beats.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        bj = {"fallback": False, "method": "cortes (mudança de imagem)", "list": [{"t": num(c), "by": "corte"} for c in cuts]}
+    bt = [b["t"] for b in bj["list"]]
+    parts = [b - a for a, b in zip([0.0] + bt, bt + [dur])]
+    bj.update({"count": len(parts), "times_s": bt, "median_s": num(statistics.median(parts)),
+               "average_s": num(sum(parts) / len(parts))})
+    m["beats"] = bj
 
     # speech
     status = info.get("transcript", "missing")
@@ -306,19 +469,34 @@ def cmd_metrics(folder):
         sp["note"] = info.get("transcript_note", "transcrição indisponível")
     m["speech"] = sp
 
-    # hook
-    first_sentence = first_sentence_end(segs, silences)
-    m["hook"] = {"first_cut_s": num(cuts[0]) if cuts else None,
-                 "first_sentence_ends_s": num(first_sentence) if sp.get("reliable") else None}
-
     span = (sp["starts_s"], sp["ends_s"]) if sp.get("reliable") and sp.get("starts_s") is not None else None
     pauses = [(a, e) for a, e in silences if span and a > span[0] and e < span[1]]
-    m["pauses"] = {"min_len_s": 0.4, "count": len(pauses),
+    method = "silencedetect (silêncio no áudio)"
+    if span and not pauses:
+        wg = word_gap_pauses(j("words.json"))
+        if wg:
+            pauses = [(a, e) for a, e in wg if span[0] <= a and e <= span[1] + 0.3]
+            method = ("tempo das palavras do whisper: o áudio não tem silêncio (provavelmente música sob a voz), "
+                      "então medi os intervalos entre palavras")
+        else:
+            pauses = srt_gap_pauses(segs)
+            method = ("intervalos entre as frases da transcrição (aproximado): o áudio não tem silêncio "
+                      "(provavelmente música sob a voz)")
+    m["pauses"] = {"min_len_s": 0.4, "method": method, "count": len(pauses),
                    "total_s": num(sum(e - s for s, e in pauses)),
                    "longest_s": num(max((e - s for s, e in pauses), default=0)),
                    "list": [[num(s), num(e)] for s, e in pauses][:30]}
+    if span and not pauses and not method.startswith("silencedetect"):
+        m["pauses"].update({"count": None, "note": "pausas não medidas: a música sob a voz esconde o silêncio e a "
+                                                    "transcrição não tem intervalos entre as frases"})
     if not span:
-        m["pauses"]["note"] = "sem fala confiável: pausas não medidas"
+        m["pauses"] = {"count": None, "note": "sem fala confiável: pausas não medidas"}
+
+    # hook
+    first_sentence = first_sentence_end(segs, silences + (pauses if span else []))
+    m["hook"] = {"first_cut_s": num(cuts[0]) if cuts else None,
+                 "first_beat_s": bt[0] if bt else None,
+                 "first_sentence_ends_s": num(first_sentence) if sp.get("reliable") else None}
     m["loudness"] = parse_loudness(j("ebur.log"))
 
     ocr, with_text = format_ocr(j("ocr.raw"), frames)
@@ -339,9 +517,17 @@ def cmd_metrics(folder):
     print("--- forma em números")
     print(f"shots: {s['count']} | median {s['median_s']}s | average {s['average_s']}s | shortest {s['shortest_s']}s | longest {s['longest_s']}s")
     print("hard cuts at (s):", " ".join(f"{c}" for c in s["cuts_s"]) or "none")
+    B = m["beats"]
+    if B["fallback"]:
+        print(f"beats (structure, use these): {B['count']} parts | median {B['median_s']}s | method: {B['method']}")
+        print("  " + (B.get("reason") or "") + (" | " + B["note"] if B.get("note") else ""))
+        if B["list"]:
+            print("  at " + " ".join(f"{b['t']}({b['by']}{': ' + b['text_rough'][:30] if b.get('text_rough') else ''})" for b in B["list"][:20])
+                  + ("  [rough quick reading; the exact text is in the on-screen text below]" if any(b.get("text_rough") for b in B["list"]) else ""))
     hk = m["hook"]
-    print(f"hook: first cut at {hk['first_cut_s'] if hk['first_cut_s'] is not None else 'none'}s"
-          f" | first sentence ends at {hk['first_sentence_ends_s'] if hk['first_sentence_ends_s'] is not None else '?'}s")
+    print(f"hook: first cut at {str(hk['first_cut_s']) + 's' if hk['first_cut_s'] is not None else 'none'}"
+          + (f" | first beat at {hk['first_beat_s']}s" if B["fallback"] and hk["first_beat_s"] is not None else "")
+          + f" | first sentence ends at {hk['first_sentence_ends_s'] if hk['first_sentence_ends_s'] is not None else '?'}s")
     if sp.get("status") == "ok" and not sp.get("reliable"):
         print("speech: NOT RELIABLE: " + "; ".join(sp["unreliable_reasons"]))
     elif sp.get("status") == "ok" and sp.get("starts_s") is not None:
@@ -350,9 +536,13 @@ def cmd_metrics(folder):
     else:
         print("speech:", sp.get("note") or "; ".join(sp.get("unreliable_reasons", [])) or "none")
     p = m["pauses"]
-    if span:
+    if span and p.get("note"):
+        print("pauses: " + p["note"])
+    elif span:
         print(f"pauses (>= 0.4s, inside the speech): {p['count']} | total {p['total_s']}s | longest {p['longest_s']}s"
               + (" | at " + " ".join(f"{a}-{b}" for a, b in p["list"][:8]) if p["list"] else ""))
+        if not p["method"].startswith("silencedetect"):
+            print("  measured by: " + p["method"])
     L = m["loudness"]
     if L:
         print(f"loudness (LUFS, momentary, per second): {' '.join(str(v) for v in L['per_second_lufs'])}")
@@ -548,7 +738,8 @@ def cmd_caminho(arg):
 
 if __name__ == "__main__":
     cmds = {"plan": cmd_plan, "layout": cmd_layout, "metrics": cmd_metrics, "tempo": cmd_tempo, "html": cmd_html,
-            "nome": cmd_nome, "caminho": cmd_caminho}
+            "nome": cmd_nome, "caminho": cmd_caminho, "poucos": cmd_poucos, "beats": cmd_beats,
+            "precisa-pausas": cmd_precisa_pausas}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         sys.exit("uso: python3 forma.py plan|layout|metrics|tempo|html|nome|caminho ... (veja o topo do arquivo)")
     try:

@@ -1,11 +1,15 @@
 // Reads the text on screen in video frames with macOS Vision. Runs on the Mac, no network.
 //   swiftc -O ocr.swift -o ocr     (the installer does this once)
-//   ./ocr frame1.jpg frame2.jpg ...   ->  "<file>\t<line of text>", top to bottom
+//   ./ocr [--fast] frame1.jpg frame2.jpg ...   ->  "<file>\t<line of text>", top to bottom
+//   --fast: quicker, rougher reading, used only to spot when the text on screen changes
 import Foundation
 import ImageIO
 import Vision
 
-for path in CommandLine.arguments.dropFirst() {
+var args = Array(CommandLine.arguments.dropFirst())
+let fast = args.first == "--fast"
+if fast { args.removeFirst() }
+for path in args {
     let url = URL(fileURLWithPath: path)
     guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
@@ -13,9 +17,9 @@ for path in CommandLine.arguments.dropFirst() {
         continue
     }
     let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    request.usesLanguageCorrection = true
-    if #available(macOS 13.0, *) {
+    request.recognitionLevel = fast ? .fast : .accurate
+    request.usesLanguageCorrection = !fast
+    if #available(macOS 13.0, *), !fast {
         request.automaticallyDetectsLanguage = true
     }
     do {

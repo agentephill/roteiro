@@ -13,7 +13,7 @@ Funciona com Reels, TikToks, YouTube Shorts e vídeos do X, de até 3 minutos.
 | | |
 |---|---|
 | 🎬 **Assiste** | Baixa o vídeo, transcreve a fala com o tempo de cada frase, marca cada corte no segundo e lê o texto que aparece na tela. |
-| 📏 **Mede a forma** | Quantos planos e quanto dura cada um, quanto dura o gancho, quando a fala começa, quantas palavras por segundo, onde estão as pausas e onde o volume sobe. Números, não chute. |
+| 📏 **Mede a forma** | Quantos planos e quanto dura cada um, quanto dura o gancho, quando a fala começa, quantas palavras por segundo, onde estão as pausas e onde o volume sobe. Em vídeo de animação, sem cortes, ele acha as batidas pela troca do texto na tela. Números, não chute. |
 | 🧩 **Separa** | Raio-x em dois blocos: a **forma** que você pode pegar (tipo de gancho, estrutura, ritmo, mecânica) e o **conteúdo** que é do autor (falas, piadas, personagens, números, texto na tela). |
 | 🎙 **Pergunta o que é seu** | Uma rodada de até 3 perguntas: o tema, uma história ou prova sua, e a chamada final. Sem prova, ele deixa um espaço `[teu número aqui]` em vez de inventar. |
 | 🔀 **Muda de propósito** | Sugere 3 desvios (outro gancho, outro cenário, outra virada) para o vídeo não virar cópia. Dá para misturar 2 Reels: a estrutura de um com o gancho do outro. |
@@ -80,7 +80,8 @@ Outros pedidos:
 - **O vídeo** é baixado para uma pasta temporária no seu Mac, analisado ali e **apagado logo depois**. Ele nunca é enviado para nenhum site. A transcrição e a leitura do texto da tela também rodam no Mac.
 - **Vai para o Claude** (a Anthropic), porque é ele quem faz a análise e escreve: a transcrição, a legenda do post, o texto lido na tela, os quadros do vídeo e as suas respostas.
 - **O download** fala com o site do vídeo (Instagram, TikTok, YouTube ou X). A instalação baixa as ferramentas pelo Homebrew e o modelo de transcrição do Hugging Face.
-- **Fica no seu Mac**: o roteiro (`.html` e `.srt`) em `roteiros/` na Mesa, e as fichas de forma em `~/.claude/roteiro/formas/`. A pasta temporária com transcrição e quadros é apagada no fim. Se a análise der erro ou você interromper, ela é apagada na hora.
+- **Fica no seu Mac**: o roteiro (`.html` e `.srt`) em `roteiros/` na Mesa, e as fichas de forma em `~/.claude/roteiro/formas/`.
+- **O que é apagado e quando**: o vídeo baixado é apagado logo após a análise; quadros e transcrição são apagados no fim da conversa ou, no máximo, na próxima vez que você usar a skill. (Se você fechar a janela antes do fim, a próxima análise apaga as pastas que tenham mais de 2 horas.) Se a análise der erro ou você interromper, a pasta é apagada na hora.
 
 ## Bom saber
 
@@ -88,6 +89,7 @@ Outros pedidos:
 - **Vídeo de mais de 3 minutos:** o download é recusado. A skill é feita para vídeos curtos. Se você mandar um arquivo seu mais longo, ele pergunta antes de analisar (até 10 minutos, demora mais).
 - **O download falhou de repente:** os sites mudam. Rode `brew upgrade yt-dlp` e tente de novo.
 - **Vídeo sem fala ou só com música:** ele avisa que a transcrição não é confiável e trabalha com os cortes, o texto na tela e a legenda.
+- **Música por baixo da voz:** as pausas são medidas pelo tempo entre as palavras, e ele avisa que mediu assim.
 - **O teste de cópia** aponta qualquer trecho de 4 palavras ou mais em sequência igual à fala, ao texto na tela ou à legenda do original (também quando o original é em outra língua: ele compara com a tradução). É uma checagem automática, **não é garantia jurídica**.
 - **Custo:** cada vídeo gasta pouco do seu plano, porque ele olha uma ou duas folhas com os quadros, e não quadro por quadro.
 

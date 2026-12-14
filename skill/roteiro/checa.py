@@ -42,23 +42,58 @@ def tokens(text, first_line=1):
 TIME_CELL = re.compile(r"^[\d\s:.,sS\-–—a]*$")   # "0-3s", "0:00–0:03", "3 a 6s"
 
 
+# column labels of the script table: never content, never compared
+LABELS = {"tempo", "fala", "falas", "na tela", "texto na tela", "tela", "corte", "cortes", "cena", "plano",
+          "audio", "som", "visual", "legenda", "acao", "duracao", "b roll", "broll", "o que mostrar"}
+LABEL_PREFIX = re.compile(r"(?i)(?<![^\W_])(tempo|fala|na tela|texto na tela|corte|legenda)\s*:")
+SEPARATOR = re.compile(r"\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?")
+
+
+def is_label(cell):
+    return " ".join(norm(w) for w in TOKEN.findall(cell)) in LABELS
+
+
 def script_streams(text):
-    """The whole script as one stream (time cells and table borders dropped), plus one stream
-    per table column, so a copy that runs down the Fala column across rows is still caught."""
-    whole, cols = [], {}
-    for n, line in enumerate(text.splitlines(), 1):
+    """Word streams to compare: the running text outside tables (split at each table), and one
+    stream per table column, so a copy that runs down the Fala column across rows is still caught.
+    Table header rows, separator rows, label cells, time cells and "Fala:" style labels are dropped."""
+    lines = text.splitlines()
+    streams, run, cols = [], [], None
+
+    def close_run():
+        nonlocal run
+        if run:
+            streams.append(run)
+        run = []
+
+    for k, line in enumerate(lines):
+        n = k + 1
         st = line.strip()
         if st.startswith("|"):
-            if re.fullmatch(r"[\s|:\-]+", st):
+            close_run()
+            if cols is None:
+                cols = {}
+            if SEPARATOR.fullmatch(st):
                 continue
-            cells = [c for c in st.strip("|").split("|")]
-            keep = [(i, c) for i, c in enumerate(cells) if not TIME_CELL.match(c.strip())]
-            whole += tokens(" ".join(c for _, c in keep), n)
-            for i, c in keep:
+            cells = st.strip("|").split("|")
+            nxt = lines[k + 1].strip() if k + 1 < len(lines) else ""
+            filled = [c for c in cells if c.strip()]
+            if SEPARATOR.fullmatch(nxt) or (filled and all(is_label(c) for c in filled)):
+                continue   # header row
+            for i, c in enumerate(cells):
+                c = LABEL_PREFIX.sub(" ", c)
+                if TIME_CELL.match(c.strip()) or is_label(c):
+                    continue
                 cols.setdefault(i, []).extend(tokens(c, n))
         else:
-            whole += tokens(line, n)
-    return [whole] + list(cols.values())
+            if cols is not None:
+                streams += [v for v in cols.values() if v]
+                cols = None
+            run += tokens(LABEL_PREFIX.sub(" ", line), n)
+    close_run()
+    if cols:
+        streams += [v for v in cols.values() if v]
+    return streams
 
 
 def load_ref(path):

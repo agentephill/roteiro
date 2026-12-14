@@ -26,6 +26,8 @@ It prints: author and caption, then **forma em números** (shots and median shot
 
 Open the contact sheets (tiles go left to right, top to bottom, in the printed frame times; the first and last frames are always there, so the ending and the call to action are visible). Open a single frame only if a tile is unclear.
 
+- `beats (structure, use these)` → the video has few hard cuts (motion graphics, one long take), so the beats were also found from soft cuts or from changes of the on-screen text (`metrics.json` → `beats.method`). Use these beats, not the shots, for Estrutura and Ritmo, and say how they were found. If it says the on-screen text looks like captions of the speech, the beats come from the pauses and the transcript instead.
+- `pauses … measured by:` → music under the voice hid the silences, so the pauses come from the timing of the words (or the gaps between transcript lines). Say "pausas medidas pelo tempo das palavras" in the raio-x.
 - `ERRO` → tell the user in one line what happened and the printed way out. When a link needs login, the way out is: download the video on the phone or browser, then drag the file into the Claude Code window (or paste its path). Never pull cookies from the user's browser.
 - `transcript: UNAVAILABLE` → the speech was **not** analysed; say so and why. Never say the video has no speech.
 - `transcript (NOT RELIABLE ...)` → treat it as music or noise: no speech-based numbers, and say the transcript is unreliable.
@@ -36,8 +38,8 @@ At most 12 lines, in two blocks. Use the numbers from the output, never eyeball 
 
 **Forma (pode pegar)**
 - **Gancho**: the type, not the words (bold claim, question, result first, story at the conflict, contrast, a character giving an order...) and its length: "1º corte em X s, 1ª frase termina em Y s".
-- **Estrutura**: the beats in order with their time ranges (use the cuts and the pauses as beat borders).
-- **Ritmo**: N planos, plano mediano X s; fala começa em X s; X palavras/s; N pausas; where the loudness rises or drops.
+- **Estrutura**: the beats in order with their time ranges (use the cuts, or the printed beats when there are few cuts, and the pauses as beat borders).
+- **Ritmo**: N planos (or N batidas when the beats were printed), mediano X s; fala começa em X s; X palavras/s; N pausas; where the loudness rises or drops.
 - **Mecânica**: the device (dialogue, list, before/after, screen demo, reaction, caption on every line...).
 - **Texto na tela**: what job it does (title that holds the whole video, one caption per line, numbered list...), not its words.
 - **Final**: the turn and the shape of the call to action.
@@ -104,4 +106,4 @@ Then save the package the user keeps:
 End by saying where the two files are, and how to use the page on the iPhone: put the `.html` in iCloud Drive (or AirDrop it to Files), open it in the Files app, tap share and choose **Safari**. The Quick Look preview in Files does not run the teleprompter.
 
 ## 7. Clean up
-`rm -rf <folder>` for every work folder printed (the downloaded video was deleted right after the analysis; the folder still has the transcript, frames, sheets, OCR text and metrics). What stays on the Mac: the files in `~/Desktop/roteiros/` and the form cards in `~/.claude/roteiro/formas/`.
+`rm -rf <folder>` for every work folder printed (the downloaded video was deleted right after the analysis; the folder still has the transcript, frames, sheets, OCR text and metrics). If the user leaves before this step, the next run of reel.sh deletes work folders older than 2 hours. If a folder you need is gone (a long pause in the chat), run step 1 again. What stays on the Mac: the files in `~/Desktop/roteiros/` and the form cards in `~/.claude/roteiro/formas/`.

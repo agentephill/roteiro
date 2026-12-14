@@ -17,20 +17,34 @@ LOCALMAX=600        # hard limit for local files with ROTEIRO_ACEITA_LONGO=1
 PY="python3 -I -X utf8"
 
 D=""; CHILD=""; KEEP=0
+# fd 3 = the real stderr. A signal can arrive while a step runs with its output sent to a log
+# file; the handler inherits that redirection, so it must write to fd 3 to be seen.
+exec 3>&2
 cleanup() {
-  if [ -n "$CHILD" ]; then kill "$CHILD" 2>/dev/null || true; wait "$CHILD" 2>/dev/null || true; fi
+  if [ -n "$CHILD" ]; then kill "$CHILD" 2>/dev/null || true; wait "$CHILD" 2>/dev/null || true; CHILD=""; fi
   [ -n "$D" ] || return 0
   if [ "$KEEP" = 1 ]; then
-    rm -f "$D"/video.* "$D"/a.wav "$D"/*.log "$D"/cuts.txt "$D"/info.txt "$D"/ocr.raw "$D"/frames/index.txt
+    rm -f "$D"/video.* "$D"/a.wav "$D"/*.log "$D"/cuts.txt "$D"/soft.txt "$D"/beats.txt "$D"/beats.json \
+          "$D"/words.json "$D"/dense.raw "$D"/info.txt "$D"/ocr.raw "$D"/plan.txt "$D"/frames/index.txt
+    rm -rf "$D/dense"
   else
     rm -rf "$D"
   fi
 }
+# Ctrl-C, kill or a closed terminal: stop the running step, delete the folder, then say so on stderr
+on_signal() {
+  trap '' INT TERM HUP
+  KEEP=0; cleanup; D=""
+  echo "interrompido: apaguei a pasta de trabalho." >&3
+  trap - EXIT
+  exit "$1"
+}
 trap cleanup EXIT
-trap 'echo "interrompido: apaguei a pasta de trabalho." >&2; exit 130' INT
-trap 'exit 143' TERM HUP
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+trap 'on_signal 129' HUP
 # run a long step in the background so Ctrl-C and kill stop it at once
-run() { "$@" & CHILD=$!; s=0; wait "$CHILD" || s=$?; CHILD=""; return "$s"; }
+run() { "$@" 3>&- & CHILD=$!; s=0; wait "$CHILD" || s=$?; CHILD=""; return "$s"; }
 die() { echo "ERRO: $1"; [ $# -lt 2 ] || echo "Saida: $2"; exit "${3:-2}"; }
 
 for t in ffmpeg ffprobe; do
@@ -38,6 +52,9 @@ for t in ffmpeg ffprobe; do
 done
 python3 -c 'import json' >/dev/null 2>&1 || die "falta o python3 (ou ele nao abre)." "rode: xcode-select --install, e depois tente de novo" 3
 
+# Folders of earlier runs that were never cleaned up (the chat was closed before the end):
+# anything older than 2 hours goes now.
+find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'roteiro.??????' -mmin +120 -exec rm -rf {} + 2>/dev/null || true
 D="$(mktemp -d "${TMPDIR:-/tmp}/roteiro.XXXXXX")"
 mkdir "$D/frames"
 FREE="$(df -Pk "$D" | awk 'NR==2 {print int($4/1024)}')"
@@ -127,12 +144,61 @@ if [ "$V" = "$SRC" ] && [ "$DSEC" -gt "$MAXDUR" ]; then
 fi
 echo "duration=$DUR" >> "$D/info.txt"
 
-# --- hard cuts = where the picture changes a lot
-run ffmpeg -nostdin -i "$V" -an -sn -dn -vf "scale=320:-2,format=rgb24,select='gt(scene,0.3)',showinfo" -f null - 2>"$D/scene.log" || true
-grep -o 'pts_time:[0-9.]*' "$D/scene.log" | cut -d: -f2 > "$D/cuts.txt" || true
+# --- hard cuts = where the picture changes a lot (score >= 0.3); 0.15-0.3 = soft cuts, used
+# only when a video has few hard cuts (motion graphics where only the text changes)
+run ffmpeg -nostdin -i "$V" -an -sn -dn -vf "scale=320:-2,format=rgb24,select='gt(scene,0.15)',metadata=print:key=lavfi.scene_score" -f null - 2>"$D/scene.log" || true
+awk -v c="$D/cuts.txt" -v s="$D/soft.txt" '
+  /pts_time:/ { match($0, /pts_time:[0-9.]+/); t = substr($0, RSTART + 9, RLENGTH - 9) }
+  /lavfi.scene_score=/ { split($0, a, "="); if (a[2] + 0 >= 0.3) print t > c; else print t > s }' "$D/scene.log"
+touch "$D/cuts.txt" "$D/soft.txt"
+
+# --- audio: speech, pauses, loudness
+HASAUDIO="$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of csv=p=0 "$V" 2>/dev/null | head -1 || true)"
+if [ -z "$HASAUDIO" ]; then
+  echo "transcript=no-audio" >> "$D/info.txt"
+else
+  run ffmpeg -nostdin -loglevel error -y -i "$V" -vn -ar 16000 -ac 1 "$D/a.wav" || die "nao consegui extrair o audio do video." "baixe o video de novo"
+  run ffmpeg -nostdin -i "$D/a.wav" -af "silencedetect=noise=-35dB:d=0.4" -f null - 2>"$D/silence.log" || true
+  run ffmpeg -nostdin -loglevel verbose -i "$D/a.wav" -af "ebur128=framelog=verbose" -f null - 2>"$D/ebur.log" || true
+  if ! command -v whisper-cli >/dev/null 2>&1; then
+    printf 'transcript=missing\ntranscript_note=falta o whisper-cpp (rode: brew install whisper-cpp)\n' >> "$D/info.txt"
+  elif [ ! -s "$MODEL" ]; then
+    printf 'transcript=missing\ntranscript_note=falta o modelo de transcricao em %s (rode o instalador de novo)\n' "$MODEL" >> "$D/info.txt"
+  elif run whisper-cli -m "$MODEL" -l auto -otxt -osrt -of "$D/transcript" -f "$D/a.wav" >"$D/whisper.log" 2>&1 \
+       && [ -f "$D/transcript.txt" ]; then
+    echo "transcript=ok" >> "$D/info.txt"
+    # music under the voice hides the pauses from silencedetect: time the words instead
+    if [ "$(basename "$MODEL")" = ggml-small.bin ] && $PY "$HERE/forma.py" precisa-pausas "$D"; then
+      run whisper-cli -m "$MODEL" -l auto -nfa -dtw small -ojf -of "$D/words" -f "$D/a.wav" >"$D/whisper-words.log" 2>&1 || rm -f "$D/words.json"
+    fi
+  else
+    printf 'transcript=failed\ntranscript_note=o whisper falhou: %s\n' "$(tail -n 2 "$D/whisper.log" 2>/dev/null | tr '\n' ' ' | cut -c1-200)" >> "$D/info.txt"
+  fi
+  rm -f "$D/a.wav"
+fi
+# --- OCR reader (macOS Vision, on this Mac); OCR is optional
+OCRBIN="${ROTEIRO_OCR_BIN:-$HERE/ocr}"
+OCR=""
+if [ -x "$OCRBIN" ]; then OCR=bin
+elif command -v swift >/dev/null 2>&1; then OCR=swift
+fi
+ocr_run() { if [ "$OCR" = bin ]; then run "$OCRBIN" "$@"; else run swift "$HERE/ocr.swift" "$@"; fi; }
+
+# --- beats: with few hard cuts, also read the text on screen every 0.5 s and mark where it changes
+if [ -n "$OCR" ] && $PY "$HERE/forma.py" poucos "$DUR" "$D/cuts.txt"; then
+  mkdir -p "$D/dense"
+  run ffmpeg -nostdin -loglevel error -y -i "$V" -vf "fps=2,scale='min(iw,540)':-2" -q:v 5 "$D/dense/%04d.jpg" || true
+  NDENSE="$(ls "$D/dense" | wc -l | tr -d ' ')"
+  if [ "$NDENSE" -gt 0 ]; then
+    ocr_run --fast "$D"/dense/*.jpg > "$D/dense.raw" 2>/dev/null || true
+    printf 'dense_frames=%s\ndense_step=0.5\n' "$NDENSE" >> "$D/info.txt"
+  fi
+  rm -rf "$D/dense"
+fi
+$PY "$HERE/forma.py" beats "$D"
 
 # --- frames: first, one per shot (up to ~20), last; then contact sheets big enough to read
-$PY "$HERE/forma.py" plan "$DUR" "$D/cuts.txt" "$NMIN" > "$D/plan.txt"
+$PY "$HERE/forma.py" plan "$DUR" "$D/beats.txt" "$NMIN" > "$D/plan.txt"
 i=0
 while read -r T; do
   i=$((i + 1)); F="$(printf '%02d' "$i").jpg"
@@ -150,35 +216,12 @@ run ffmpeg -nostdin -loglevel error -y -pattern_type glob -i "$D/frames/[0-9]*.j
 PER=$(( $2 * $3 ))
 
 # --- text on screen (macOS Vision, on this Mac)
-OCRBIN="${ROTEIRO_OCR_BIN:-$HERE/ocr}"
-if [ -x "$OCRBIN" ]; then
-  run "$OCRBIN" "$D"/frames/[0-9]*.jpg > "$D/ocr.raw" 2>"$D/ocr.log" || { rm -f "$D/ocr.raw"; echo "ocr=o leitor de texto falhou; rode o instalador de novo (precisa de xcode-select --install)" >> "$D/info.txt"; }
-elif command -v swift >/dev/null 2>&1; then
-  run swift "$HERE/ocr.swift" "$D"/frames/[0-9]*.jpg > "$D/ocr.raw" 2>"$D/ocr.log" || { rm -f "$D/ocr.raw"; echo "ocr=o leitor de texto falhou; rode o instalador de novo (precisa de xcode-select --install)" >> "$D/info.txt"; }
+if [ -n "$OCR" ]; then
+  ocr_run "$D"/frames/[0-9]*.jpg > "$D/ocr.raw" 2>"$D/ocr.log" || { rm -f "$D/ocr.raw"; echo "ocr=o leitor de texto falhou; rode o instalador de novo (precisa de xcode-select --install)" >> "$D/info.txt"; }
 else
   echo "ocr=indisponivel (sem o leitor de texto: rode o instalador de novo)" >> "$D/info.txt"
 fi
 
-# --- audio: speech, pauses, loudness
-HASAUDIO="$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of csv=p=0 "$V" 2>/dev/null | head -1 || true)"
-if [ -z "$HASAUDIO" ]; then
-  echo "transcript=no-audio" >> "$D/info.txt"
-else
-  run ffmpeg -nostdin -loglevel error -y -i "$V" -vn -ar 16000 -ac 1 "$D/a.wav" || die "nao consegui extrair o audio do video." "baixe o video de novo"
-  run ffmpeg -nostdin -i "$D/a.wav" -af "silencedetect=noise=-35dB:d=0.4" -f null - 2>"$D/silence.log" || true
-  run ffmpeg -nostdin -loglevel verbose -i "$D/a.wav" -af "ebur128=framelog=verbose" -f null - 2>"$D/ebur.log" || true
-  if ! command -v whisper-cli >/dev/null 2>&1; then
-    printf 'transcript=missing\ntranscript_note=falta o whisper-cpp (rode: brew install whisper-cpp)\n' >> "$D/info.txt"
-  elif [ ! -s "$MODEL" ]; then
-    printf 'transcript=missing\ntranscript_note=falta o modelo de transcricao em %s (rode o instalador de novo)\n' "$MODEL" >> "$D/info.txt"
-  elif run whisper-cli -m "$MODEL" -l auto -otxt -osrt -of "$D/transcript" -f "$D/a.wav" >"$D/whisper.log" 2>&1 \
-       && [ -f "$D/transcript.txt" ]; then
-    echo "transcript=ok" >> "$D/info.txt"
-  else
-    printf 'transcript=failed\ntranscript_note=o whisper falhou: %s\n' "$(tail -n 2 "$D/whisper.log" 2>/dev/null | tr '\n' ' ' | cut -c1-200)" >> "$D/info.txt"
-  fi
-  rm -f "$D/a.wav"
-fi
 # analysis done: the downloaded video goes now
 [ "$V" = "$SRC" ] || rm -f "$D"/video.*
 
