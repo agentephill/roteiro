@@ -1,0 +1,511 @@
+#!/usr/bin/env python3
+# Numbers for the "form" of a short video, and the delivery helpers.
+#   python3 forma.py plan <dur> <cuts.txt> [min_frames]        frame times, one per line
+#   python3 forma.py layout <width> <height>                    tile width, columns, rows
+#   python3 forma.py metrics <folder>                           writes metrics.json and ocr.txt, prints a summary
+#   python3 forma.py tempo <metrics.json> <fala.txt> [--srt out.srt]   does the new script fit?
+#   python3 forma.py html <entrega.md> <fala.txt> <out.html>    phone page with a teleprompter
+import html as H
+import json
+import math
+import os
+import re
+import statistics
+import sys
+
+DEFAULT_WPS = 2.5  # typical speaking pace, used when the reference has no usable speech
+MAX_FRAMES = 22
+WORD = re.compile(r"[^\W_]+")
+TAG = re.compile(r"\[[^\]]*\]|\([^)]*\)|[♪♫]")
+# stock lines whisper invents on music or silence
+HALLUCINATIONS = [
+    "amara.org", "legendas pela comunidade", "legenda adriana zanotto", "obrigado por assistir",
+    "obrigada por assistir", "inscreva-se no canal", "se inscreva no canal", "thanks for watching",
+    "thank you for watching", "please subscribe", "subtitles by", "gracias por ver",
+    "subtítulos realizados por", "sous-titres réalisés", "продолжение следует", "субтитры",
+    "редактор субтитров", "untertitel im auftrag", "字幕",
+]
+
+
+def num(x, nd=1):
+    return None if x is None else round(float(x), nd)
+
+
+def words(text):
+    return WORD.findall(TAG.sub(" ", text))
+
+
+# ---------- plan: which frames to grab ----------
+def read_cuts(path, dur):
+    cuts = []
+    try:
+        for tok in open(path, encoding="utf-8").read().split():
+            t = float(tok)
+            if 0.2 < t < dur - 0.2 and (not cuts or t - cuts[-1] >= 0.3):
+                cuts.append(t)
+    except (OSError, ValueError):
+        pass
+    return cuts
+
+
+def cmd_plan(dur, cuts_path, min_frames="10"):
+    dur = float(dur)
+    n_min = max(2, int(min_frames))
+    cuts = read_cuts(cuts_path, dur)
+    bounds = [0.0] + cuts + [dur]
+    spacing = max(dur / n_min, 3.0)
+    mids = []  # one frame per shot; long shots (talking head) get one every `spacing` seconds
+    for a, b in zip(bounds, bounds[1:]):
+        k = max(1, round((b - a) / spacing))
+        mids += [a + (b - a) * (i + 0.5) / k for i in range(k)]
+    room = MAX_FRAMES - 2
+    if len(mids) > room:  # many shots: keep an even spread of them
+        mids = [mids[round(i * (len(mids) - 1) / (room - 1))] for i in range(room)]
+    times = [0.0] + mids + [max(dur - 0.1, 0.0)]
+    out = []
+    for t in sorted(times):
+        if not out or t - out[-1] >= 0.4:
+            out.append(t)
+    if out[-1] < dur - 1.0:
+        out.append(max(dur - 0.1, 0.0))
+    for t in out[:MAX_FRAMES]:
+        print(f"{t:.2f}")
+
+
+def cmd_layout(w, h):
+    w, h = int(w), int(h)
+    if w > h * 1.2:      # landscape
+        print(640, 3, 4)
+    elif h > w * 1.2:    # vertical (reels)
+        print(360, 4, 3)
+    else:                # square
+        print(480, 4, 3)
+
+
+# ---------- metrics ----------
+def parse_srt(path):
+    segs = []
+    try:
+        blocks = re.split(r"\n\s*\n", open(path, encoding="utf-8").read().strip())
+    except OSError:
+        return segs
+    ts = re.compile(r"(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)")
+    for b in blocks:
+        m = ts.search(b)
+        if not m:
+            continue
+        g = [int(x) for x in m.groups()]
+        a = g[0] * 3600 + g[1] * 60 + g[2] + g[3] / 1000
+        e = g[4] * 3600 + g[5] * 60 + g[6] + g[7] / 1000
+        text = " ".join(b[m.end():].split())
+        segs.append((a, e, text))
+    return segs
+
+
+def transcript_check(segs, dur, raw_text):
+    reasons = []
+    low = raw_text.lower()
+    hits = sorted({h for h in HALLUCINATIONS if h in low})
+    if hits:
+        reasons.append("frase típica de alucinação do whisper: " + ", ".join(hits))
+    texts = [s[2].strip().lower() for s in segs if s[2].strip()]
+    run = best = 1
+    for a, b in zip(texts, texts[1:]):
+        run = run + 1 if a == b else 1
+        best = max(best, run)
+    if best >= 3:
+        reasons.append("a mesma frase se repete %d vezes seguidas" % best)
+    w = words(raw_text)
+    tags = len(TAG.findall(raw_text))
+    if dur >= 6 and len(w) / dur < 0.6:
+        reasons.append("só %.2f palavras por segundo: provavelmente música ou quase sem fala" % (len(w) / dur))
+    if tags and tags >= len(w) / 3:
+        reasons.append("muitas marcas de música/ruído")
+    return reasons
+
+
+def parse_silences(path):
+    out, start = [], None
+    try:
+        for line in open(path, encoding="utf-8", errors="replace"):
+            m = re.search(r"silence_start:\s*(-?[\d.]+)", line)
+            if m:
+                start = max(float(m.group(1)), 0.0)
+            m = re.search(r"silence_end:\s*([\d.]+)", line)
+            if m and start is not None:
+                out.append((start, float(m.group(1))))
+                start = None
+    except OSError:
+        return []
+    if start is not None:
+        out.append((start, float("inf")))  # silence that runs to the end
+    return out
+
+
+def first_sentence_end(segs, silences):
+    """Whisper segments are not sentences: find the first sentence mark, place it by word share
+    inside its segment, then snap it to the nearest measured pause."""
+    for a, b, t in segs:
+        toks = t.split()
+        n = len(words(t))
+        if not n:
+            continue
+        k = 0
+        for tok in toks:
+            k += len(words(tok))
+            if re.search(r"[.!?…。！？]$", tok):
+                est = a + (b - a) * k / n
+                near = [s for s, e in silences if abs(s - est) <= 1.0]
+                return min(near, key=lambda s: abs(s - est)) if near else est
+    first = next(((a, b) for a, b, t in segs if words(t)), None)
+    return first[1] if first else None
+
+
+def parse_loudness(path):
+    per, integ = {}, None
+    rx = re.compile(r"t:\s*([\d.]+)\s.*?M:\s*(-?[\d.]+|-inf|nan)", re.I)
+    try:
+        for line in open(path, encoding="utf-8", errors="replace"):
+            m = rx.search(line)
+            if m:
+                t = float(m.group(1))
+                try:
+                    v = float(m.group(2))
+                except ValueError:
+                    v = -70.0
+                v = max(v, -70.0) if v == v else -70.0
+                per.setdefault(int(max(t - 0.05, 0)), []).append(v)
+            m2 = re.search(r"^\s*I:\s*(-?[\d.]+)\s*LUFS", line)
+            if m2:
+                integ = float(m2.group(1))
+    except OSError:
+        return None
+    if not per:
+        return None
+    curve = [round(sum(per[s]) / len(per[s])) for s in range(max(per) + 1) if s in per]
+    loud = sorted(range(len(curve)), key=lambda s: -curve[s])[:3]
+    quiet = sorted(range(len(curve)), key=lambda s: curve[s])[:3]
+    return {"integrated_lufs": num(integ), "per_second_lufs": curve,
+            "loudest_seconds": sorted(loud), "quietest_seconds": sorted(quiet)}
+
+
+def read_kv(path):
+    kv = {}
+    try:
+        for line in open(path, encoding="utf-8"):
+            if "=" in line:
+                k, v = line.rstrip("\n").split("=", 1)
+                kv[k] = v
+    except OSError:
+        pass
+    return kv
+
+
+def format_ocr(raw_path, frames):
+    """raw: '<frame path>\t<text>' lines -> '[a-b s] text' lines, merging repeats."""
+    by_file = {}
+    try:
+        for line in open(raw_path, encoding="utf-8", errors="replace"):
+            if "\t" in line:
+                f, t = line.rstrip("\n").split("\t", 1)
+                t = " ".join(t.split())
+                if t:
+                    by_file.setdefault(os.path.basename(f), []).append(t)
+    except OSError:
+        return None, 0
+    seen = {}   # text -> [first, last]
+    order = []
+    for name, t in frames:
+        for txt in by_file.get(name, []):
+            key = txt.lower()
+            if key in seen:
+                seen[key][1] = t
+            else:
+                seen[key] = [t, t, txt]
+                order.append(key)
+    lines = []
+    for k in order:
+        a, b, txt = seen[k]
+        span = f"{a:.1f}s" if abs(b - a) < 0.05 else f"{a:.1f}-{b:.1f}s"
+        lines.append(f"[{span}] {txt}")
+    return lines, len(by_file)
+
+
+def cmd_metrics(folder):
+    j = lambda *p: os.path.join(folder, *p)
+    info = read_kv(j("info.txt"))
+    dur = float(info.get("duration", "0") or 0)
+    cuts = read_cuts(j("cuts.txt"), dur)
+    bounds = [0.0] + cuts + [dur]
+    shots = [b - a for a, b in zip(bounds, bounds[1:])]
+    frames = []
+    for line in open(j("frames", "index.txt"), encoding="utf-8"):
+        name, t = line.split()
+        frames.append((name, float(t)))
+
+    m = {"duration_s": num(dur), "source": {k: info[k] for k in ("url", "likes", "views") if info.get(k)}}
+    m["shots"] = {
+        "count": len(shots), "cuts_s": [num(c) for c in cuts],
+        "median_s": num(statistics.median(shots)), "average_s": num(sum(shots) / len(shots)),
+        "shortest_s": num(min(shots)), "longest_s": num(max(shots)),
+    }
+
+    # speech
+    status = info.get("transcript", "missing")
+    segs = parse_srt(j("transcript.srt")) if status == "ok" else []
+    raw = ""
+    if status == "ok":
+        try:
+            raw = open(j("transcript.txt"), encoding="utf-8").read()
+        except OSError:
+            status = "missing"
+    lang = None
+    try:
+        mm = re.search(r"auto-detected language:\s*([a-z]{2,3})", open(j("whisper.log"), encoding="utf-8", errors="replace").read())
+        lang = mm.group(1) if mm else None
+    except OSError:
+        pass
+    silences = parse_silences(j("silence.log"))
+    sp = {"status": status, "language": lang}
+    if status == "ok":
+        reasons = transcript_check(segs, dur, raw)
+        real = [s for s in segs if words(s[2])]
+        n = len(words(raw))
+        sp.update({"reliable": not reasons, "unreliable_reasons": reasons, "words": n})
+        if real:
+            a, b = real[0][0], real[-1][1]
+            for s0, e0 in silences:  # whisper rounds the edges: trust the measured silence
+                if s0 <= 0.1 and a <= e0 < real[0][1]:
+                    a = e0
+                if e0 >= dur - 0.1 and a < s0 < b:
+                    b = s0
+            sp.update({"starts_s": num(a), "ends_s": num(b),
+                       "wps_talking": num(n / (b - a), 2) if b > a else None,
+                       "wps_overall": num(n / dur, 2) if dur else None})
+        else:
+            tags = sorted({t.strip() for t in TAG.findall(raw) if t.strip()})
+            sp["reliable"] = False
+            sp["unreliable_reasons"] = ["o whisper rodou e não ouviu nenhuma palavra"
+                                        + (" (só marcou: " + ", ".join(tags[:3]) + ")" if tags else "")]
+    elif status == "no-audio":
+        sp["note"] = "o vídeo não tem faixa de áudio"
+    else:
+        sp["note"] = info.get("transcript_note", "transcrição indisponível")
+    m["speech"] = sp
+
+    # hook
+    first_sentence = first_sentence_end(segs, silences)
+    m["hook"] = {"first_cut_s": num(cuts[0]) if cuts else None,
+                 "first_sentence_ends_s": num(first_sentence) if sp.get("reliable") else None}
+
+    span = (sp["starts_s"], sp["ends_s"]) if sp.get("reliable") and sp.get("starts_s") is not None else None
+    pauses = [(a, e) for a, e in silences if span and a > span[0] and e < span[1]]
+    m["pauses"] = {"min_len_s": 0.4, "count": len(pauses),
+                   "total_s": num(sum(e - s for s, e in pauses)),
+                   "longest_s": num(max((e - s for s, e in pauses), default=0)),
+                   "list": [[num(s), num(e)] for s, e in pauses][:30]}
+    if not span:
+        m["pauses"]["note"] = "sem fala confiável: pausas não medidas"
+    m["loudness"] = parse_loudness(j("ebur.log"))
+
+    ocr, with_text = format_ocr(j("ocr.raw"), frames)
+    if ocr is None:
+        m["onscreen_text"] = {"status": info.get("ocr", "indisponível")}
+    else:
+        with open(j("ocr.txt"), "w", encoding="utf-8") as f:
+            f.write("\n".join(ocr) + ("\n" if ocr else ""))
+        m["onscreen_text"] = {"status": "ok", "lines": len(ocr), "frames_with_text": with_text}
+    m["frames"] = {"count": len(frames), "times_s": [num(t) for _, t in frames]}
+
+    with open(j("metrics.json"), "w", encoding="utf-8") as f:
+        json.dump(m, f, ensure_ascii=False, indent=1)
+
+    # summary for the reader
+    s = m["shots"]
+    print(f"--- duration: {m['duration_s']}s")
+    print("--- forma em números")
+    print(f"shots: {s['count']} | median {s['median_s']}s | average {s['average_s']}s | shortest {s['shortest_s']}s | longest {s['longest_s']}s")
+    print("hard cuts at (s):", " ".join(f"{c}" for c in s["cuts_s"]) or "none")
+    hk = m["hook"]
+    print(f"hook: first cut at {hk['first_cut_s'] if hk['first_cut_s'] is not None else 'none'}s"
+          f" | first sentence ends at {hk['first_sentence_ends_s'] if hk['first_sentence_ends_s'] is not None else '?'}s")
+    if sp.get("status") == "ok" and not sp.get("reliable"):
+        print("speech: NOT RELIABLE: " + "; ".join(sp["unreliable_reasons"]))
+    elif sp.get("status") == "ok" and sp.get("starts_s") is not None:
+        print(f"speech: starts at {sp['starts_s']}s, ends at {sp['ends_s']}s | {sp['words']} words | "
+              f"{sp['wps_talking']} words/s while talking | {sp['wps_overall']} words/s overall | language: {sp['language'] or '?'}")
+    else:
+        print("speech:", sp.get("note") or "; ".join(sp.get("unreliable_reasons", [])) or "none")
+    p = m["pauses"]
+    if span:
+        print(f"pauses (>= 0.4s, inside the speech): {p['count']} | total {p['total_s']}s | longest {p['longest_s']}s"
+              + (" | at " + " ".join(f"{a}-{b}" for a, b in p["list"][:8]) if p["list"] else ""))
+    L = m["loudness"]
+    if L:
+        print(f"loudness (LUFS, momentary, per second): {' '.join(str(v) for v in L['per_second_lufs'])}")
+        print(f"  integrated {L['integrated_lufs']} LUFS | loudest seconds {L['loudest_seconds']} | quietest {L['quietest_seconds']}")
+    print(f"frames: {len(frames)} from 0.0s to {frames[-1][1]:.1f}s (video ends at {dur:.1f}s)")
+
+
+# ---------- delivery: timing check and .srt ----------
+def srt_time(t):
+    ms = int(round(t * 1000))
+    return "%02d:%02d:%02d,%03d" % (ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, ms % 1000)
+
+
+def cmd_tempo(metrics_path, fala_path, *rest):
+    m = json.load(open(metrics_path, encoding="utf-8"))
+    sp = m.get("speech", {})
+    dur = float(m.get("duration_s") or 0)
+    wps, lead, tail, note = sp.get("wps_talking"), sp.get("starts_s"), None, ""
+    if sp.get("reliable") and wps and lead is not None:
+        tail = max(dur - float(sp.get("ends_s") or dur), 0.0)
+    else:
+        wps, lead, tail = DEFAULT_WPS, 0.5, 1.0
+        note = f" (a referência não tem fala confiável: usei {DEFAULT_WPS} palavras/s)"
+    lines = [ln.strip() for ln in open(fala_path, encoding="utf-8") if words(ln)]
+    n = sum(len(words(ln)) for ln in lines)
+    est = lead + n / wps + tail
+    print(f"roteiro: {n} palavras | ritmo da referência: {wps} palavras/s{note}")
+    print(f"tempo estimado: {est:.1f}s | referência: {dur:.1f}s")
+    if est > dur * 1.10:
+        cut = math.ceil((est - dur) * wps)
+        print(f"NÃO CABE: passa {est - dur:.1f}s. Corte ~{cut} palavras (fica com ~{max(n - cut, 0)}).")
+        status = 2
+    elif dur and est < dur * 0.75:
+        print(f"cabe, mas sobra {dur - est:.1f}s: pode acrescentar ~{int((dur - est) * wps)} palavras ou segurar mais a imagem.")
+        status = 0
+    else:
+        print("cabe: mesmo tempo da referência (margem de 10%).")
+        status = 0
+    if len(rest) == 2 and rest[0] == "--srt":
+        out, t, i = [], lead, 1
+        for ln in lines:
+            w = ln.split()
+            for k in range(0, len(w), 7):  # short chunks read better on a phone
+                chunk = " ".join(w[k:k + 7])
+                d = max(len(words(chunk)) / wps, 0.7)
+                out.append(f"{i}\n{srt_time(t)} --> {srt_time(t + d)}\n{chunk}\n")
+                t += d
+                i += 1
+        os.makedirs(os.path.dirname(os.path.abspath(rest[1])), exist_ok=True)
+        with open(rest[1], "w", encoding="utf-8") as f:
+            f.write("\n".join(out))
+        print(f"legenda salva: {rest[1]}")
+    return status
+
+
+# ---------- delivery: phone page ----------
+def inline(s):
+    s = H.escape(s)
+    s = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", s)
+    s = re.sub(r"`(.+?)`", r"<code>\1</code>", s)
+    return s
+
+
+def md_to_html(md):
+    out, para, table, items = [], [], [], []
+
+    def flush():
+        if para:
+            out.append("<p>" + inline(" ".join(para)) + "</p>")
+            para.clear()
+        if items:
+            out.append("<ul>" + "".join(f"<li>{inline(i)}</li>" for i in items) + "</ul>")
+            items.clear()
+        if table:
+            rows = [r for r in table if not re.fullmatch(r"[\s|:\-]+", r)]
+            cells = [[c.strip() for c in r.strip().strip("|").split("|")] for r in rows]
+            if cells:
+                head = "".join(f"<th>{inline(c)}</th>" for c in cells[0])
+                body = "".join("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in r) + "</tr>" for r in cells[1:])
+                out.append(f'<div class="tw"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>')
+            table.clear()
+
+    for line in md.splitlines():
+        st = line.strip()
+        if st.startswith("|"):
+            if para or items:
+                flush()
+            table.append(st)
+            continue
+        if table:
+            flush()
+        if not st:
+            flush()
+        elif st.startswith("#"):
+            flush()
+            lvl = min(len(st) - len(st.lstrip("#")), 3)
+            out.append(f"<h{lvl}>{inline(st.lstrip('#').strip())}</h{lvl}>")
+        elif re.match(r"^([-*]|\d+[.)])\s+", st):
+            if para:
+                flush()
+            items.append(re.sub(r"^([-*]|\d+[.)])\s+", "", st))
+        else:
+            if items:
+                flush()
+            para.append(st)
+    flush()
+    return "\n".join(out)
+
+
+PAGE = """<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title><style>
+body{{font:20px/1.5 -apple-system,system-ui,sans-serif;margin:0;padding:16px 16px 96px;color:#111;background:#fff;max-width:760px;margin:auto}}
+h1{{font-size:28px;line-height:1.2}}h2{{font-size:23px;margin-top:32px;border-top:1px solid #ddd;padding-top:16px}}
+.tw{{overflow-x:auto}}table{{border-collapse:collapse;width:100%;font-size:18px}}
+td,th{{border:1px solid #ccc;padding:8px;vertical-align:top;text-align:left}}th{{background:#f3f3f3}}
+code{{background:#f3f3f3;padding:1px 4px;border-radius:4px}}
+#go{{position:fixed;left:16px;right:16px;bottom:16px;font-size:22px;padding:16px;border:0;border-radius:14px;background:#111;color:#fff}}
+#tp{{display:none;position:fixed;inset:0;background:#000;color:#fff;z-index:9;flex-direction:column}}
+#tx{{flex:1;min-height:0;overflow-y:scroll;padding:0 6vw;font-size:var(--fs,clamp(28px,8vw,44px));line-height:1.35;font-weight:600}}
+#tx p{{margin:0 0 .8em}}#tx:before{{content:'';display:block;height:35vh}}#tx:after{{content:'';display:block;height:60vh}}#bar{{display:flex;flex-wrap:wrap;gap:8px;padding:10px;background:#111}}
+#bar button{{flex:1 1 26%;min-height:48px;font-size:18px;border:0;border-radius:10px;background:#333;color:#fff}}#sp{{color:#aaa;font-size:15px;align-self:center;min-width:44px;text-align:center}}
+#line{{position:absolute;left:0;right:0;top:40vh;border-top:2px solid #f33;opacity:.5;pointer-events:none}}
+</style></head><body>
+{body}
+<button id="go">Teleprompter</button>
+<div id="tp"><div id="line"></div><div id="tx">{lines}</div><div id="bar">
+<button id="pp">Play</button><button id="sl">Lento</button><span id="sp">1x</span><button id="fa">Rápido</button>
+<button id="fm">A-</button><button id="fp">A+</button><button id="ex">Sair</button></div></div>
+<script>
+(function(){{var tp=document.getElementById('tp'),tx=document.getElementById('tx'),pp=document.getElementById('pp'),sp=document.getElementById('sp');
+var on=false,v=1,last=0,pos=0,fs=0;
+function step(t){{if(!on)return;if(last){{pos+= (t-last)/1000*40*v;tx.scrollTop=pos;if(tx.scrollTop+tx.clientHeight>=tx.scrollHeight-1){{play(false)}}}}last=t;requestAnimationFrame(step)}}
+function play(x){{on=x;last=0;pos=tx.scrollTop;pp.textContent=on?'Pausa':'Play';if(on)requestAnimationFrame(step)}}
+function speed(d){{v=Math.max(.25,Math.min(4,Math.round((v+d)*4)/4));sp.textContent=v+'x'}}
+function font(d){{fs=fs||parseFloat(getComputedStyle(tx).fontSize);fs=Math.max(24,Math.min(96,fs+d));tx.style.setProperty('--fs',fs+'px')}}
+document.getElementById('go').onclick=function(){{tp.style.display='flex';tx.scrollTop=0;pos=0}};
+document.getElementById('ex').onclick=function(){{play(false);tp.style.display='none'}};
+pp.onclick=function(){{play(!on)}};tx.onclick=function(){{play(!on)}};
+document.getElementById('sl').onclick=function(){{speed(-.25)}};document.getElementById('fa').onclick=function(){{speed(.25)}};
+document.getElementById('fm').onclick=function(){{font(-6)}};document.getElementById('fp').onclick=function(){{font(6)}};
+}})();
+</script></body></html>
+"""
+
+
+def cmd_html(md_path, fala_path, out_path):
+    md = open(md_path, encoding="utf-8").read()
+    title = next((ln.lstrip("#").strip() for ln in md.splitlines() if ln.startswith("# ")), "Roteiro")
+    lines = "".join(f"<p>{H.escape(ln.strip())}</p>" for ln in open(fala_path, encoding="utf-8") if ln.strip())
+    page = PAGE.format(title=H.escape(title), body=md_to_html(md), lines=lines)
+    if re.search(r"""(src|href)\s*=\s*["']?(https?:)?//""", page, re.I):
+        sys.exit("ERRO: a página não pode carregar nada de fora")
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(page)
+    print(f"pagina salva: {out_path}")
+
+
+if __name__ == "__main__":
+    cmds = {"plan": cmd_plan, "layout": cmd_layout, "metrics": cmd_metrics, "tempo": cmd_tempo, "html": cmd_html}
+    if len(sys.argv) < 2 or sys.argv[1] not in cmds:
+        sys.exit("uso: python3 forma.py plan|layout|metrics|tempo|html ... (veja o topo do arquivo)")
+    try:
+        sys.exit(cmds[sys.argv[1]](*sys.argv[2:]) or 0)
+    except TypeError as e:
+        if "argument" not in str(e):
+            raise
+        sys.exit("uso errado de forma.py " + sys.argv[1] + " (veja o topo do arquivo)")

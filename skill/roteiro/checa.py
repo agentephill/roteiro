@@ -1,20 +1,171 @@
 #!/usr/bin/env python3
-# Finds lines of a new script that repeat 4+ words in a row from the original transcript.
-#   python3 checa.py <transcript.txt or .srt> <script file>
-import re, sys
+# Finds where a new script repeats 4+ words in a row from the reference: the speech,
+# the text on screen (OCR) and the caption. It compares word streams, so a copy that
+# crosses a line break (or a table cell) is still caught. Works in any script (Latin,
+# Cyrillic, Greek, Arabic...); in Chinese, Japanese and Thai each character is a word
+# and a copy needs 8 of them in a row.
+#   python3 checa.py <roteiro> <reference file or folder> [more references...]
+# A folder means: transcript.txt (or .srt), ocr.txt, caption.txt and any *_pt.txt in it.
+# Exit code: 0 = ok, 1 = copies found, 2 = usage error.
+import os
+import re
+import sys
+import unicodedata
 
-def words(text):
-    return re.findall(r"[a-zà-ÿ0-9]+", text.lower())
+N = 4          # words in a row that count as a copy
+N_CHARS = 8    # same, for scripts written without spaces
+NOSPACE = re.compile(r"[฀-๿぀-ヿ㐀-䶿一-鿿豈-﫿]")
+TOKEN = re.compile(r"[^\W_]+")
+SRT_TIME = re.compile(r"^\s*\d+\s*$|\d+:\d+:\d+[,.]\d+\s*-->\s*\d+:\d+:\d+[,.]\d+", re.M)
+OCR_TIME = re.compile(r"^\[[\d.\-s ]+\]", re.M)
 
-if len(sys.argv) != 3:
-    sys.exit("uso: python3 checa.py <transcricao> <roteiro>")
-orig = words(open(sys.argv[1], encoding="utf-8").read())
-grams = {tuple(orig[i:i + 4]) for i in range(len(orig) - 3)}
-found = 0
-for n, line in enumerate(open(sys.argv[2], encoding="utf-8"), 1):
-    w = words(line)
-    hits = sorted({" ".join(w[i:i + 4]) for i in range(len(w) - 3) if tuple(w[i:i + 4]) in grams})
-    if hits:
-        found += 1
-        print(f"linha {n}: repete o original -> {', '.join(hits)}")
-print("ok: nenhuma fala copiada" if not found else f"{found} linha(s) para reescrever")
+
+def norm(word):
+    w = unicodedata.normalize("NFKD", word.casefold())
+    return "".join(c for c in w if not unicodedata.combining(c))
+
+
+def tokens(text, first_line=1):
+    """[(normalized word, original word, line number, is_char)] for the whole text."""
+    out = []
+    for n, line in enumerate(text.splitlines(), first_line):
+        for m in TOKEN.finditer(line):
+            w = m.group()
+            if NOSPACE.search(w):  # split runs of CJK/Thai into single characters
+                for part in re.findall(NOSPACE.pattern + "|" + NOSPACE.pattern.replace("[", "[^", 1) + "+", w):
+                    out.append((norm(part), part, n, bool(NOSPACE.match(part))))
+            else:
+                out.append((norm(w), w, n, False))
+    return out
+
+
+TIME_CELL = re.compile(r"^[\d\s:.,sS\-–—a]*$")   # "0-3s", "0:00–0:03", "3 a 6s"
+
+
+def script_streams(text):
+    """The whole script as one stream (time cells and table borders dropped), plus one stream
+    per table column, so a copy that runs down the Fala column across rows is still caught."""
+    whole, cols = [], {}
+    for n, line in enumerate(text.splitlines(), 1):
+        st = line.strip()
+        if st.startswith("|"):
+            if re.fullmatch(r"[\s|:\-]+", st):
+                continue
+            cells = [c for c in st.strip("|").split("|")]
+            keep = [(i, c) for i, c in enumerate(cells) if not TIME_CELL.match(c.strip())]
+            whole += tokens(" ".join(c for _, c in keep), n)
+            for i, c in keep:
+                cols.setdefault(i, []).extend(tokens(c, n))
+        else:
+            whole += tokens(line, n)
+    return [whole] + list(cols.values())
+
+
+def load_ref(path):
+    text = open(path, encoding="utf-8", errors="replace").read()
+    text = SRT_TIME.sub(" ", text)
+    text = OCR_TIME.sub(" ", text)
+    return text
+
+
+def expand(args):
+    refs = []
+    for a in args:
+        if os.path.isdir(a):
+            names = sorted(os.listdir(a))
+            tr = "transcript.txt" if "transcript.txt" in names else ("transcript.srt" if "transcript.srt" in names else None)
+            picked = [tr] if tr else []
+            picked += [x for x in ("ocr.txt", "caption.txt") if x in names]
+            picked += [x for x in names if x.endswith("_pt.txt")]
+            if not picked:
+                print(f"ERRO: a pasta {a} não tem transcript, ocr.txt nem caption.txt")
+                sys.exit(2)
+            refs += [os.path.join(a, x) for x in picked]
+        elif os.path.isfile(a):
+            refs.append(a)
+        else:
+            print(f"ERRO: não achei {a}")
+            sys.exit(2)
+    return refs
+
+
+LABEL = {"transcript": "fala", "ocr": "texto na tela", "caption": "legenda"}
+
+
+def label(path):
+    base = os.path.basename(path)
+    if base.endswith("_pt.txt"):
+        return "tradução da referência"
+    for k, v in LABEL.items():
+        if base.startswith(k):
+            return v
+    return base
+
+
+def find_copies(script, grams):
+    sw = [t[0] for t in script]
+    hit = [False] * len(sw)
+    where = {}
+    for i in range(len(sw) - N + 1):
+        g = tuple(sw[i:i + N])
+        if g in grams:
+            for k in range(i, i + N):
+                hit[k] = True
+                where.setdefault(k, set()).update(grams[g])
+    out, i = [], 0
+    while i < len(sw):
+        if not hit[i]:
+            i += 1
+            continue
+        j = i
+        while j < len(sw) and hit[j]:
+            j += 1
+        span = script[i:j]
+        is_chars = all(t[3] for t in span)
+        if not is_chars or len(span) >= N_CHARS:
+            a, b = span[0][2], span[-1][2]
+            lines = f"linha {a}" if a == b else f"linhas {a}-{b}"
+            sep = "" if is_chars else " "
+            srcs = sorted(set().union(*(where[k] for k in range(i, j))))
+            out.append((lines, srcs, sep.join(t[1] for t in span)))
+        i = j
+    return out
+
+
+def main(argv):
+    if len(argv) < 3:
+        print("uso: python3 checa.py <roteiro> <referência ou pasta> [mais referências...]")
+        return 2
+    if not os.path.isfile(argv[1]):
+        print(f"ERRO: não achei o roteiro {argv[1]}")
+        return 2
+    streams = script_streams(open(argv[1], encoding="utf-8", errors="replace").read())
+    refs = expand(argv[2:])
+    grams = {}   # n-gram -> set of reference labels
+    checked = []
+    for r in refs:
+        ws = [t[0] for t in tokens(load_ref(r))]
+        checked.append(f"{label(r)} ({len(ws)} palavras)")
+        for i in range(len(ws) - N + 1):
+            grams.setdefault(tuple(ws[i:i + N]), set()).add(label(r))
+    print("comparei com: " + ", ".join(checked))
+
+    reports = []
+    for script in streams:
+        reports += find_copies(script, grams)
+    kept = []
+    for r in sorted(reports, key=lambda r: -len(r[2])):
+        if not any(r[2].casefold() in k[2].casefold() for k in kept):  # same copy, longer span
+            kept.append(r)
+    found = len(kept)
+    for lines, srcs, text in sorted(kept, key=lambda r: int(re.search(r"\d+", r[0]).group())):
+        print(f'{lines}: repete {"/".join(srcs)} -> "{text}"')
+    if found:
+        print(f"{found} trecho(s) para reescrever")
+        return 1
+    print("ok: nenhuma sequência de 4+ palavras igual à referência")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

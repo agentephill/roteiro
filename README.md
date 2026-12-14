@@ -2,9 +2,9 @@
 
 # Roteiro
 
-**Cole o link de um Reel que viralizou. O Claude assiste, separa o que é forma do que é conteúdo, e escreve um vídeo seu, com a sua história e a sua prova. Pega a forma, nunca as falas.**
+**Cole o link de um Reel que viralizou. O Claude assiste, mede a forma, separa o que é forma do que é conteúdo, e escreve um vídeo seu, com a sua história e a sua prova. Pega a forma, nunca as falas.**
 
-Funciona com Reels, TikToks, YouTube Shorts e vídeos do X. Roda no seu Mac: o vídeo não vai para nenhum site.
+Funciona com Reels, TikToks, YouTube Shorts e vídeos do X, de até 3 minutos.
 
 ---
 
@@ -12,15 +12,23 @@ Funciona com Reels, TikToks, YouTube Shorts e vídeos do X. Roda no seu Mac: o v
 
 | | |
 |---|---|
-| 🎬 **Assiste** | Baixa o vídeo, transcreve a fala com o tempo de cada frase e marca cada corte, no segundo. |
-| 🧩 **Separa** | Raio-x em dois blocos: a **forma** que você pode pegar (tipo de gancho, estrutura, ritmo, mecânica) e o **conteúdo** que é do autor (falas, piadas, personagens, números). |
+| 🎬 **Assiste** | Baixa o vídeo, transcreve a fala com o tempo de cada frase, marca cada corte no segundo e lê o texto que aparece na tela. |
+| 📏 **Mede a forma** | Quantos planos e quanto dura cada um, quanto dura o gancho, quando a fala começa, quantas palavras por segundo, onde estão as pausas e onde o volume sobe. Números, não chute. |
+| 🧩 **Separa** | Raio-x em dois blocos: a **forma** que você pode pegar (tipo de gancho, estrutura, ritmo, mecânica) e o **conteúdo** que é do autor (falas, piadas, personagens, números, texto na tela). |
 | 🎙 **Pergunta o que é seu** | Uma rodada de até 3 perguntas: o tema, uma história ou prova sua, e a chamada final. Sem prova, ele deixa um espaço `[teu número aqui]` em vez de inventar. |
 | 🔀 **Muda de propósito** | Sugere 3 desvios (outro gancho, outro cenário, outra virada) para o vídeo não virar cópia. Dá para misturar 2 Reels: a estrutura de um com o gancho do outro. |
-| ✍️ **Escreve e confere** | Roteiro em tabela, pronto para gravar, e um teste automático que aponta qualquer frase igual à do original. |
+| ✍️ **Escreve e confere** | Roteiro em tabela, teste de cópia e teste de tempo: se o seu texto não cabe no tempo da referência, ele corta. |
+| 📦 **Entrega o pacote** | 3 ganchos para testar, legenda, primeiro comentário, palavra-chave, legenda `.srt` e uma página com **teleprompter** para abrir no celular. |
+| 📚 **Guarda a forma** | Cada forma analisada vira uma ficha (só a forma, nunca as falas). Depois é só dizer "usa a forma lista-3-erros", sem baixar nada. |
 
-## Instalar (1 minuto)
+## O que você precisa
 
-Você precisa de um **Mac** com o **[Claude Code](https://claude.com/claude-code)** e o **[Homebrew](https://brew.sh)**.
+- Um **Mac** (só funciona no Mac).
+- O **[Claude Code](https://claude.com/claude-code)**, que pede um **plano pago do Claude (Pro ou acima)** ou créditos da API.
+- O **[Homebrew](https://brew.sh)**.
+- Uns **1,5 GB livres** no disco: o modelo de transcrição tem ~490 MB, e o resto são as ferramentas (ffmpeg, yt-dlp, whisper).
+
+## Instalar (5 a 20 minutos na primeira vez)
 
 Abra o Terminal, cole e aperte Enter:
 
@@ -28,7 +36,7 @@ Abra o Terminal, cole e aperte Enter:
 curl -fsSL https://raw.githubusercontent.com/agentephill/roteiro/main/instalar.sh | sh
 ```
 
-Na primeira vez, ele baixa o modelo de transcrição (~480 MB). Depois, nunca mais.
+O tempo depende da sua internet e do que você já tem: o Homebrew instala ffmpeg, yt-dlp e whisper, e o modelo de transcrição (~490 MB) é baixado uma vez só. Se a internet cair, rode o mesmo comando de novo: o download continua de onde parou. Ele só escreve **Pronto** quando tudo está no lugar; se algo falhar, ele diz em que passo parou.
 
 > Prefere não mexer no Terminal? Abra o Claude Code e cole:
 > `Instala a skill deste repositório: github.com/agentephill/roteiro`
@@ -43,6 +51,17 @@ https://www.instagram.com/reel/... escreve o meu sobre <seu tema>, na mesma form
 
 Ele te faz até 3 perguntas e entrega o roteiro.
 
+Outros pedidos:
+
+- `compara estes 3: <link> <link> <link>`: analisa até 3 vídeos, põe os números lado a lado e recomenda uma forma.
+- `usa a forma <nome>`: escreve com uma forma que você já analisou antes, sem baixar o vídeo de novo.
+- `mistura esses dois: <link> <link>`: a estrutura de um com o gancho do outro.
+
+**O que você recebe**
+
+- O roteiro em tabela (`Tempo | Fala | Na tela | Corte`), 3 ganchos para testar, a legenda do post, o primeiro comentário e a palavra-chave.
+- Na Mesa, em `roteiros/`: uma página `.html` com o roteiro em letra grande e um teleprompter (rola sozinho, play/pausa, velocidade). Mande por AirDrop para o celular e grave lendo. Ao lado, a legenda `.srt` no ritmo da referência.
+
 **Antes e depois** (mesmo Reel de referência, tema "um agente que responde meus e-mails"):
 
 | Versão antiga: troca o tema, copia o resto | Versão nova: usa a sua história |
@@ -55,11 +74,21 @@ Ele te faz até 3 perguntas e entrega o roteiro.
 
 <sub>Exemplo de um teste real. O seu sai com a sua história e o ritmo do vídeo que você mandar.</sub>
 
+## O que fica no Mac e o que vai para a internet
+
+- **O vídeo** é baixado para uma pasta temporária no seu Mac, analisado ali e **apagado logo depois**. Ele nunca é enviado para nenhum site. A transcrição e a leitura do texto da tela também rodam no Mac.
+- **Vai para o Claude** (a Anthropic), porque é ele quem faz a análise e escreve: a transcrição, a legenda do post, o texto lido na tela, os quadros do vídeo e as suas respostas.
+- **O download** fala com o site do vídeo (Instagram, TikTok, YouTube ou X). A instalação baixa as ferramentas pelo Homebrew e o modelo de transcrição do Hugging Face.
+- **Fica no seu Mac**: o roteiro (`.html` e `.srt`) em `roteiros/` na Mesa, e as fichas de forma em `~/.claude/roteiro/formas/`. A pasta temporária com transcrição e quadros é apagada no fim. Se a análise der erro ou você interromper, ela é apagada na hora.
+
 ## Bom saber
 
-- **Reel privado ou que pede login:** ele avisa. Baixe o vídeo pelo celular e mande o arquivo no lugar do link.
-- **Vídeo sem fala:** ele trabalha com os cortes, o texto na tela e a legenda.
-- **Custo:** cada vídeo gasta pouco, porque ele olha uma folha com todos os quadros, e não quadro por quadro.
+- **Reel privado ou que pede login:** ele avisa. Baixe o vídeo pelo celular ou pelo navegador e **arraste o arquivo para a janela do Claude Code** (ou cole o caminho do arquivo) no lugar do link.
+- **Vídeo de mais de 3 minutos:** o download é recusado. A skill é feita para vídeos curtos.
+- **O download falhou de repente:** os sites mudam. Rode `brew upgrade yt-dlp` e tente de novo.
+- **Vídeo sem fala ou só com música:** ele avisa que a transcrição não é confiável e trabalha com os cortes, o texto na tela e a legenda.
+- **O teste de cópia** aponta qualquer trecho de 4 palavras ou mais em sequência igual à fala, ao texto na tela ou à legenda do original (também quando o original é em outra língua: ele compara com a tradução). É uma checagem automática, **não é garantia jurídica**.
+- **Custo:** cada vídeo gasta pouco do seu plano, porque ele olha uma ou duas folhas com os quadros, e não quadro por quadro.
 
 ---
 
