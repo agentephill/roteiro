@@ -8,6 +8,8 @@
 #   python3 forma.py metrics <folder>                           writes metrics.json and ocr.txt, prints a summary
 #   python3 forma.py tempo <metrics.json> <fala.txt> [--srt out.srt]   does the new script fit?
 #   python3 forma.py html <entrega.md> <fala.txt> <out.html>    phone page with a teleprompter
+#   python3 forma.py ia <roteiro>                               lines that sound written by an AI (exit 1 if any)
+#   python3 forma.py revisa <roteiro> [metrics.json]            beat-by-beat review of a script (exit 1 if issues)
 #   python3 forma.py nome <folder> <text> [--data] [.ext ...]   safe, new file name (no overwrite)
 #   python3 forma.py caminho <path as pasted>                   un-escape a dragged/pasted path
 import datetime
@@ -455,6 +457,7 @@ def cmd_metrics(folder):
                     a = e0
                 if e0 >= dur - 0.1 and a < s0 < b:
                     b = s0
+            a, b = max(a, 0.0), min(b, dur) if dur else b
             sp.update({"starts_s": num(a), "ends_s": num(b),
                        "wps_talking": num(n / (b - a), 2) if b > a else None,
                        "wps_overall": num(n / dur, 2) if dur else None})
@@ -498,6 +501,12 @@ def cmd_metrics(folder):
                  "first_beat_s": bt[0] if bt else None,
                  "first_sentence_ends_s": num(first_sentence) if sp.get("reliable") else None}
     m["loudness"] = parse_loudness(j("ebur.log"))
+    # editing: do the cuts land in a pause of the voice (cutting on the breath)?
+    if span and pauses and bt:
+        inside = [t for t in bt if span[0] < t < span[1]]
+        on = [t for t in inside if any(a - 0.25 <= t <= e + 0.25 for a, e in pauses)]
+        if inside:
+            m["beats"]["on_pauses"] = {"count": len(on), "of": len(inside)}
 
     ocr, with_text = format_ocr(j("ocr.raw"), frames)
     if ocr is None:
@@ -506,6 +515,14 @@ def cmd_metrics(folder):
         with open(j("ocr.txt"), "w", encoding="utf-8") as f:
             f.write("\n".join(ocr) + ("\n" if ocr else ""))
         m["onscreen_text"] = {"status": "ok", "lines": len(ocr), "frames_with_text": with_text}
+        spoken = set(norm_words(raw)) if sp.get("reliable") else set()
+        if ocr and spoken:
+            # captions put most of the speech on screen; titles and highlights put a few key words
+            shown = set(norm_words(" ".join(re.sub(r"^\[[^\]]*\]\s*", "", x) for x in ocr)))
+            cov = len(shown & spoken) / len(spoken)
+            m["onscreen_text"]["speech_on_screen"] = round(cov, 2)
+            m["onscreen_text"]["kind"] = ("legenda da fala" if cov >= 0.6 else
+                                          "títulos e destaques" if cov <= 0.35 else "misto: legenda e destaques")
     m["frames"] = {"count": len(frames), "times_s": [num(t) for _, t in frames]}
 
     with open(j("metrics.json"), "w", encoding="utf-8") as f:
@@ -547,6 +564,12 @@ def cmd_metrics(folder):
     if L:
         print(f"loudness (LUFS, momentary, per second): {' '.join(str(v) for v in L['per_second_lufs'])}")
         print(f"  integrated {L['integrated_lufs']} LUFS | loudest seconds {L['loudest_seconds']} | quietest {L['quietest_seconds']}")
+    op = m["beats"].get("on_pauses")
+    if op:
+        print(f"editing: {op['count']} of {op['of']} cuts/beats inside the speech land in a pause (cut on the breath)")
+    ot = m.get("onscreen_text", {})
+    if ot.get("kind"):
+        print(f"on-screen text: {ot['lines']} lines, kind: {ot['kind']}")
     print(f"frames: {len(frames)} from 0.0s to {frames[-1][1]:.1f}s (video ends at {dur:.1f}s)")
 
 
@@ -585,8 +608,9 @@ def cmd_tempo(metrics_path, fala_path, *rest):
         out, t, i = [], lead, 1
         for ln in lines:
             w = ln.split()
-            for k in range(0, len(w), 7):  # short chunks read better on a phone
-                chunk = " ".join(w[k:k + 7])
+            size = math.ceil(len(w) / math.ceil(len(w) / 7)) if w else 1   # even chunks of up to 7 words
+            for k in range(0, len(w), size):
+                chunk = " ".join(w[k:k + size])
                 d = max(len(words(chunk)) / wps, 0.7)
                 out.append(f"{i}\n{srt_time(t)} --> {srt_time(t + d)}\n{chunk}\n")
                 t += d
@@ -702,6 +726,264 @@ def cmd_html(md_path, fala_path, out_path):
     print(f"pagina salva: {out_path}")
 
 
+
+# ---------- script tables (shared by "ia" and "revisa") ----------
+COL_FALA = {"fala", "falas", "locucao", "narracao", "audio", "voz"}
+COL_TELA = {"na tela", "texto na tela", "tela", "texto", "legenda na tela"}
+COL_TEMPO = {"tempo", "tempos", "seg", "segundos", "time"}
+COL_CTA_VERBS = re.compile(r"\b(coment\w*|salv\w*|segue|siga|seguir|manda|mande|envi\w*|clica|clique|link|compartilh\w*|respond\w*|marca|marque|baix\w*|inscrev\w*|chama|chame|escrev\w*|digit\w*)\b")
+TABLE_SEP = re.compile(r"\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?")
+
+
+def plain(text):
+    t = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(c for c in t if not unicodedata.combining(c))
+
+
+def parse_script(text):
+    """-> (header, rows). header: list of normalized column names or None.
+    rows: [(line number, [cells])]; text outside tables comes as one-cell rows."""
+    lines = text.splitlines()
+    header, rows = None, []
+    for k, line in enumerate(lines):
+        st = line.strip()
+        if not st:
+            continue
+        if st.startswith("|"):
+            if TABLE_SEP.fullmatch(st):
+                continue
+            cells = [c.strip() for c in st.strip("|").split("|")]
+            nxt = lines[k + 1].strip() if k + 1 < len(lines) else ""
+            if TABLE_SEP.fullmatch(nxt):
+                header = [plain(re.sub(r"[*_`]", "", c)).strip() for c in cells]
+                continue
+            rows.append((k + 1, cells))
+        else:
+            if re.match(r"^#{1,6}\s", st):
+                continue
+            rows.append((k + 1, [re.sub(r"^([-*]|\d+[.)])\s+", "", st)]))
+    return header, rows
+
+
+def col_index(header, names):
+    if not header:
+        return None
+    for i, h in enumerate(header):
+        if h in names:
+            return i
+    return None
+
+
+# ---------- "cara de IA": lines that sound machine-written (PT-BR) ----------
+ADJ = set("""simples rapido rapida rapidos rapidas facil faceis pratico pratica praticos eficiente eficientes eficaz
+poderoso poderosa poderosos incrivel incriveis inovador inovadora completo completa intuitivo intuitiva unico unica
+moderno moderna robusto robusta seguro segura barato barata bonito bonita leve forte fortes inteligente inteligentes
+criativo criativa autentico autentica transformador transformadora profundo profunda claro clara objetivo objetiva
+direto direta acessivel acessiveis sustentavel escalavel personalizado personalizada automatico automatica gratuito
+gratuita elegante versatil flexivel confiavel produtivo produtiva estrategico estrategica impactante relevante
+envolvente consistente organizado organizada leve agil eficazes""".split())
+ADJ_END = ("oso", "osa", "ivo", "iva", "vel", "veis", "ante", "ente", "ico", "ica")
+NUMBERY = re.compile(r"\d|\b(dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|quinze|vinte|trinta|quarenta|"
+                     r"cinquenta|cem|cento|duzent\w+|trezent\w+|mil|milhao|milhoes|bilhao|metade|dobro|triplo|"
+                     r"segunda|terca|quarta|quinta|sexta|sabado|domingo|janeiro|fevereiro|marco|abril|maio|junho|"
+                     r"julho|agosto|setembro|outubro|novembro|dezembro|ontem|anteontem)\b|%|r\$|\[")
+S = r"(?:^|(?<=[.!?:;]\s)|(?<=[.!?:;]))\W*"   # start of a sentence
+IA_RULES = [
+    ("abertura genérica",
+     S + r"(voce ja se perguntou|ja parou (pra|para) pensar|hoje (eu )?(vou|vamos|quero) (te |lhe )?(mostrar|falar|ensinar|explicar|contar)"
+         r"|neste video|nesse video|no video de hoje|(ola|oi|e ai|fala),? (pessoal|galera|gente|turma)|vamos falar (sobre|de)"
+         r"|voce sabia que|nos dias (de hoje|atuais)|hoje em dia|no mundo (de hoje|atual|digital|moderno)|em um mundo (onde|em que)"
+         r"|imagine (so )?(um mundo|se)|seja bem.?vind\w*|se voce (e|eh) (como eu|daqueles))\b",
+     "começa como todo mundo: abra no fato, no número ou na cena"),
+    ("não é só X, é Y",
+     r"\bnao (e|eh|era|foi|sao|se trata|tem a ver)( so| apenas| somente| sobre| de| com)?\b[^.!?\n]{1,60}?[,;.:—–-]\s*(e|eh|era|foi|sao|se trata|tem a ver|mas sim)\b"
+     r"|\bmais do que [^.!?\n]{1,40}[,;:—–-]\s*(e|eh|sao)\b",
+     "contraste de manual: diga só o que é, com um exemplo"),
+    ("final motivacional",
+     r"\b(acredite em (voce|si)|nunca desista|nao desista|voce (e|eh) capaz|voce consegue|o ceu (e|eh) o limite"
+     r"|o futuro (e|eh) (agora|seu|hoje)|transform\w+ (a )?sua vida|mud\w+ (a )?sua vida|sua jornada|nessa jornada|faca acontecer"
+     r"|proximo nivel|seu sucesso|o sucesso (e|eh|esta|vem)|e lembre-?se|lembre-?se( sempre)?:|chegou a hora de|comece (hoje|agora)( mesmo)?"
+     r"|o segredo (e|eh)|tudo comeca (com|quando)|so depende de voce|bora pra cima|o importante (e|eh) comecar)\b",
+     "frase de efeito motivacional: termine com a ação concreta (o que comentar, salvar ou testar)"),
+    ("frase equilibrada demais",
+     r"\bmenos \w+,? mais \w+|\bquanto mais [^.!?\n]{1,50}?,? (mais|menos)\b|\bnao [^.!?\n]{1,50},? mas sim\b"
+     r"|\bpor um lado\b[^.!?\n]{0,80}\bpor outro\b|\bnao \w+[^.!?\n]{0,25}\.\s*nao \w+[^.!?\n]{0,25}\.\s*(so|apenas)\b"
+     r"|\b(e|eh) bom\b[.,;]?\s+[^.!?\n]{0,40}\b(e|eh) (melhor|otimo|ainda melhor)\b",
+     "simetria de redação: fale como fala, com uma ideia por frase"),
+    ("clichê de IA",
+     r"\b(mergulh\w+ (fundo|de cabeca|nesse|neste)|vamos mergulhar|desvend\w+|no cenario (atual|digital)|divisor de aguas"
+     r"|fica (comigo )?ate o final|e sabe o (que|melhor)|o melhor de tudo\??|spoiler:|a verdade (e|eh) que|sem mais delongas|em resumo"
+     r"|em suma|(e|eh) importante (lembrar|ressaltar|destacar|notar)|vale (ressaltar|lembrar|destacar)|dito isso|alem disso"
+     r"|ninguem (te )?conta|o que ninguem (te )?(fala|diz)|isso muda tudo|game.?changer|a chave (e|eh|para)|eleva\w* (o|a|seu|sua)"
+     r"|potencializ\w+|alavanc\w+|revolucion\w+|de forma (simples|rapida|eficiente|pratica|eficaz))\b",
+     "palavra de texto gerado: troque pelo jeito que você falaria"),
+]
+VAGUE = re.compile(
+    r"\b(muito mais|muitas pessoas|muita gente|a maioria (das pessoas|de voces)?|varios|varias|diversos|diversas|inumer\w+"
+    r"|resultados (incriveis|absurdos|surreais|reais)|muito tempo|muito dinheiro|economiz\w+ (tempo|dinheiro|horas)"
+    r"|aument\w+ (suas|as|seu|o|sua|a|minhas|meus|meu|minha|nossas|nossos|nosso|nossa|tuas|teus) (vendas|resultados|engajamento|alcance|produtividade|faturamento|seguidores)"
+    r"|mud\w+ o jogo|transform\w+|otimiz\w+|turbin\w+|incrive(l|is)|absurd\w+|surreal|poderos\w+|extraordinari\w+"
+    r"|em pouco tempo|rapidinho|sem esforco|qualquer pessoa|todo mundo|mais rapido|muito melhor|mais facil)\b")
+
+
+def three_adjectives(t):
+    pats = [r"\b(?:mais )?([a-z]+),\s+(?:mais )?([a-z]+),?\s+e\s+(?:mais )?([a-z]+)\b",
+            r"\b([a-z]+)\.\s+([a-z]+)\.\s+(?:e\s+)?([a-z]+)\b"]
+    for p in pats:
+        for m in re.finditer(p, t):
+            ws = m.groups()
+            adj = sum(1 for w in ws if w in ADJ or (len(w) > 4 and w.endswith(ADJ_END)))
+            if adj >= 2 and all(len(w) > 2 for w in ws):
+                return m.group(0)
+    return None
+
+
+def ia_flags(text):
+    """[(rule, excerpt, tip)] for one line or cell of spoken or on-screen text."""
+    if not text.strip():
+        return []
+    t = plain(text)
+    out = []
+    for name, rx, tip in IA_RULES:
+        m = re.search(rx, t)
+        if m:
+            out.append((name, m.group(0).strip(" ,.;:"), tip))
+    tri = three_adjectives(t)
+    if tri:
+        out.append(("lista de três adjetivos", tri, "três adjetivos soam como folheto: fique com um e mostre a prova"))
+    v = VAGUE.search(t)
+    if v and not NUMBERY.search(t):
+        out.append(("afirmação vaga", v.group(0), "sem número, nome ou prova: diga quanto, quem ou quando (ou deixe [teu número aqui])"))
+    if "—" in text:
+        out.append(("travessão", "—", "travessão longo é marca de texto escrito: na fala, use ponto ou vírgula"))
+    return out
+
+
+def ia_units(text):
+    """(line, column label, text) to check: in a script table only the speech and on-screen columns."""
+    header, rows = parse_script(text)
+    ifala, itela = col_index(header, COL_FALA), col_index(header, COL_TELA)
+    for n, cells in rows:
+        if len(cells) == 1:
+            yield n, "", cells[0]
+            continue
+        if ifala is not None or itela is not None:
+            for i, lab in ((ifala, "fala"), (itela, "na tela")):
+                if i is not None and i < len(cells):
+                    yield n, lab, cells[i]
+        else:
+            for c in cells:
+                if not TIME_RANGE.match(c.strip()):
+                    yield n, "", c
+
+
+TIME_RANGE = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*s?\s*(?:-|–|—|a|ate)\s*(\d+(?:[.,]\d+)?)\s*s?\s*$", re.I)
+
+
+def cmd_ia(path):
+    found = 0
+    for n, lab, txt in ia_units(open(path, encoding="utf-8").read()):
+        for name, exc, tip in ia_flags(txt):
+            found += 1
+            print(f"linha {n}{' (' + lab + ')' if lab else ''} [{name}]: \"{exc}\" -> {tip}")
+    if found:
+        print(f"{found} marca(s) de texto de IA para reescrever")
+        return 1
+    print("ok: nenhuma marca de texto de IA")
+    return 0
+
+
+# ---------- review mode: score a script beat by beat ----------
+def ref_numbers(metrics_path):
+    if not metrics_path:
+        return {}
+    m = json.load(open(metrics_path, encoding="utf-8"))
+    sp = m.get("speech", {})
+    r = {"duration": m.get("duration_s"), "beats": (m.get("beats") or {}).get("count") or (m.get("shots") or {}).get("count"),
+         "onscreen": ((m.get("onscreen_text") or {}).get("lines") or 0) > 0}
+    if sp.get("reliable") and sp.get("wps_talking"):
+        r.update({"wps": sp["wps_talking"], "first_sentence": (m.get("hook") or {}).get("first_sentence_ends_s"),
+                  "lead": sp.get("starts_s") or 0.0})
+    return r
+
+
+def cmd_revisa(path, metrics_path=None):
+    ref = ref_numbers(metrics_path)
+    wps = ref.get("wps") or DEFAULT_WPS
+    header, rows = parse_script(open(path, encoding="utf-8").read())
+    ifala, itela, itempo = col_index(header, COL_FALA), col_index(header, COL_TELA), col_index(header, COL_TEMPO)
+    beats = []
+    for n, cells in rows:
+        if header and len(cells) > 1:
+            get = lambda i: cells[i] if i is not None and i < len(cells) else ""
+            fala = get(ifala) if ifala is not None else " ".join(c for c in cells if not TIME_RANGE.match(c))
+            beats.append({"line": n, "time": get(itempo), "fala": fala, "tela": get(itela), "has_tela": itela is not None})
+        elif not header:
+            beats.append({"line": n, "time": "", "fala": cells[0], "tela": "", "has_tela": False})
+    beats = [b for b in beats if words(b["fala"]) or words(b["tela"])]
+    if not beats:
+        print("ERRO: não achei falas no roteiro (use a tabela Tempo | Fala | Na tela | Corte, ou uma fala por linha)")
+        return 2
+    total_words = sum(len(words(b["fala"])) for b in beats)
+    all_text = " ".join(b["fala"] + " " + b["tela"] for b in beats)
+    print(f"revisão: {len(beats)} batida(s), {total_words} palavras faladas"
+          + (f" | referência: {ref['duration']}s, {ref.get('beats')} batidas, {wps} palavras/s" if ref else " | sem referência: ritmo padrão de 2.5 palavras/s"))
+    clock, scores, n_issues = ref.get("lead", 0.0), [], 0
+    for k, b in enumerate(beats):
+        issues = []
+        nw = len(words(b["fala"]))
+        m = TIME_RANGE.match(b["time"] or "")
+        a, e = (float(m.group(1).replace(",", ".")), float(m.group(2).replace(",", "."))) if m else (clock, clock + nw / wps)
+        need = nw / wps
+        if m and e > a and nw and need > (e - a) * 1.25 + 0.3:
+            issues.append(f"fala longa pro tempo ({nw} palavras em {e - a:g}s; no ritmo da referência precisa de {need:.1f}s)")
+        if m and e - a >= 4 and nw < (e - a) * wps * 0.35 and not words(b["tela"]):
+            issues.append("tempo quase sem fala e sem texto na tela: corte ou mostre algo")
+        for name, exc, tip in ia_flags(b["fala"]) + ia_flags(b["tela"]):
+            issues.append(f"cara de IA [{name}] \"{exc}\": {tip}")
+        for sent in re.split(r"(?<=[.!?])\s+", b["fala"]):
+            if len(words(sent)) > 16:
+                issues.append(f"frase longa ({len(words(sent))} palavras): quebre em duas")
+                break
+        if b["has_tela"] and ref.get("onscreen") and not words(b["tela"]):
+            issues.append("sem texto na tela (a referência usa texto em toda batida importante)")
+        if k == 0:
+            hook_txt = b["fala"] + " " + b["tela"]
+            if not (NUMBERY.search(plain(hook_txt)) or re.search(r"(?<=\w )[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+", hook_txt)):
+                issues.append("gancho sem nada específico (número, nome, data ou objeto que dê pra ver)")
+            first = re.split(r"(?<=[.!?])\s+", b["fala"].strip())[0] if b["fala"].strip() else ""
+            t_first = ref.get("lead", 0.0) + len(words(first)) / wps
+            if ref.get("first_sentence") and t_first > ref["first_sentence"] + 1.0:
+                issues.append(f"gancho demora: a 1ª frase termina em ~{t_first:.1f}s; na referência, em {ref['first_sentence']}s")
+        if k == len(beats) - 1 and not COL_CTA_VERBS.search(plain(b["fala"] + " " + b["tela"])):
+            issues.append("última batida sem chamada clara (comenta, salva, manda, segue...)")
+        score = max(0, 3 - len(issues))
+        scores.append(score)
+        n_issues += len(issues)
+        label = b["time"] or f"~{a:.0f}-{e:.0f}s"
+        print(f"\nbatida {k + 1} ({label}, linha {b['line']}) nota {score}/3 {'OK' if not issues else 'REVER'}")
+        print(f"  fala: {b['fala'][:110]}" + (f"\n  na tela: {b['tela'][:80]}" if b['tela'] else ""))
+        for i in issues:
+            print("  - " + i)
+        clock = e
+    glob = []
+    if not NUMBERY.search(plain(all_text)):
+        glob.append("nenhuma prova concreta no roteiro todo (número, data, nome, print)")
+    slots = re.findall(r"\[[^\]]+\]", all_text)
+    if slots:
+        glob.append("falta preencher: " + ", ".join(sorted(set(slots))[:5]))
+    if ref.get("beats") and not (0.6 * ref["beats"] <= len(beats) <= 1.6 * ref["beats"]):
+        glob.append(f"{len(beats)} batidas contra {ref['beats']} da referência: o ritmo vai mudar")
+    est = ref.get("lead", 0.5) + total_words / wps + (1.0 if not ref else 0.5)
+    if ref.get("duration") and est > float(ref["duration"]) * 1.10:
+        glob.append(f"não cabe: ~{est:.0f}s contra {ref['duration']}s da referência; corte ~{math.ceil((est - float(ref['duration'])) * wps)} palavras")
+    nota = round(10 * sum(scores) / (3 * len(scores)), 1)
+    print(f"\nnota geral: {nota}/10 | {n_issues} ponto(s) por batida | {len(glob)} ponto(s) gerais")
+    for g in glob:
+        print("- " + g)
+    return 1 if (n_issues or glob) else 0
+
+
 # ---------- safe names and pasted paths ----------
 def slugify(text):
     t = unicodedata.normalize("NFKD", text.casefold())
@@ -739,9 +1021,9 @@ def cmd_caminho(arg):
 if __name__ == "__main__":
     cmds = {"plan": cmd_plan, "layout": cmd_layout, "metrics": cmd_metrics, "tempo": cmd_tempo, "html": cmd_html,
             "nome": cmd_nome, "caminho": cmd_caminho, "poucos": cmd_poucos, "beats": cmd_beats,
-            "precisa-pausas": cmd_precisa_pausas}
+            "precisa-pausas": cmd_precisa_pausas, "ia": cmd_ia, "revisa": cmd_revisa}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
-        sys.exit("uso: python3 forma.py plan|layout|metrics|tempo|html|nome|caminho ... (veja o topo do arquivo)")
+        sys.exit("uso: python3 forma.py ia|revisa|tempo|html|nome|plan|layout|metrics ... (veja o topo do arquivo)")
     try:
         sys.exit(cmds[sys.argv[1]](*sys.argv[2:]) or 0)
     except TypeError as e:

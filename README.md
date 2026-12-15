@@ -2,7 +2,9 @@
 
 # Roteiro
 
-**Cole o link de um Reel que viralizou. O Claude assiste, mede a forma, separa o que é forma do que é conteúdo, e escreve um vídeo seu, com a sua história e a sua prova. Pega a forma, nunca as falas.**
+**Cole o link de um Reel que viralizou. O Claude assiste, mede a forma, explica o que cada batida faz e por que ela prende quem assiste, e escreve um vídeo seu, com a sua história e a sua prova. Pega o porquê, nunca as falas.**
+
+A IA costuma escrever mal porque copia os passos de um viral (afirmação forte, lista numerada, CTA) e perde o motivo de cada passo funcionar. Esta skill guarda o motivo.
 
 Funciona com Reels, TikToks, YouTube Shorts e vídeos do X, de até 3 minutos.
 
@@ -12,21 +14,22 @@ Funciona com Reels, TikToks, YouTube Shorts e vídeos do X, de até 3 minutos.
 
 | | |
 |---|---|
+| 👥 **Conhece o seu público** | Antes de tudo, até 3 perguntas: quem assiste, a dor e o desejo, e as palavras que essas pessoas usam. Ele guarda e usa nas próximas vezes. |
 | 🎬 **Assiste** | Baixa o vídeo, transcreve a fala com o tempo de cada frase, marca cada corte no segundo e lê o texto que aparece na tela. |
-| 📏 **Mede a forma** | Quantos planos e quanto dura cada um, quanto dura o gancho, quando a fala começa, quantas palavras por segundo, onde estão as pausas e onde o volume sobe. Em vídeo de animação, sem cortes, ele acha as batidas pela troca do texto na tela. Números, não chute. |
-| 🧩 **Separa** | Raio-x em dois blocos: a **forma** que você pode pegar (tipo de gancho, estrutura, ritmo, mecânica) e o **conteúdo** que é do autor (falas, piadas, personagens, números, texto na tela). |
-| 🎙 **Pergunta o que é seu** | Uma rodada de até 3 perguntas: o tema, uma história ou prova sua, e a chamada final. Sem prova, ele deixa um espaço `[teu número aqui]` em vez de inventar. |
-| 🔀 **Muda de propósito** | Sugere 3 desvios (outro gancho, outro cenário, outra virada) para o vídeo não virar cópia. Dá para misturar 2 Reels: a estrutura de um com o gancho do outro. |
-| ✍️ **Escreve e confere** | Roteiro em tabela, teste de cópia e teste de tempo: se o seu texto não cabe no tempo da referência, ele corta. |
+| 📏 **Mede a forma** | Quantos planos e quanto dura cada um, quanto dura o gancho, quando a fala começa, palavras por segundo, pausas, se os cortes caem nas pausas e onde o volume sobe. Em vídeo de animação, sem cortes, ele acha as batidas pela troca do texto na tela. |
+| 🧠 **Explica o porquê** | Para cada batida: o que ela faz e por que funciona na cabeça de quem assiste (lacuna de curiosidade, quebra de padrão, prova, especificidade, loop aberto, recompensa...). |
+| 🧩 **Separa tópico e formato** | O ângulo do assunto (e por que o seu público liga) de um lado; a estrutura e a edição do outro. Dá para pegar o formato de um vídeo e o ângulo de outro. |
+| 🌎 **Compara vários nichos** | Até 5 vídeos, do seu nicho e de outros. Mostra o que se repete entre nichos (o que mais funciona) e o que é só de um nicho, e recomenda o que usar. |
+| ✍️ **Escreve e confere** | Roteiro com fala e texto na tela lado a lado, e o porquê de cada batida. Três testes: cópia, tempo e **cara de IA**. |
+| 🤖 **Tira a cara de IA** | Aponta e reescreve o que soa como texto gerado: "Você já se perguntou...", "não é só X, é Y", três adjetivos seguidos, final motivacional, promessa sem número, frase simétrica demais. |
+| 🔎 **Revisa o seu roteiro** | "revisa meu roteiro": nota por batida, o que está fraco e por quê, e reescreve só as linhas que precisam. |
 | 📦 **Entrega o pacote** | 3 ganchos para testar, legenda, primeiro comentário, palavra-chave, legenda `.srt` e uma página com **teleprompter** para abrir no celular. |
-| 📚 **Guarda a forma** | Cada forma analisada vira uma ficha (só a forma, nunca as falas). Depois é só dizer "usa a forma lista-3-erros", sem baixar nada. |
+| 📚 **Guarda a forma** | Cada forma analisada vira uma ficha (só a forma e o porquê, nunca as falas). Depois é só dizer "usa a forma lista-3-erros", sem baixar nada. |
 
 ## O que você precisa
 
-- Um **Mac** (só funciona no Mac).
-- O **[Claude Code](https://claude.com/claude-code)**, que pede um **plano pago do Claude (Pro ou acima)** ou créditos da API.
-- O **[Homebrew](https://brew.sh)**.
-- Uns **1 GB livre** no disco: o modelo de transcrição tem ~490 MB, e as ferramentas (ffmpeg, yt-dlp, whisper) ocuparam ~220 MB num Mac de teste. Num Mac sem Homebrew pode ser um pouco mais.
+- O **[Claude Code](https://claude.com/claude-code)** (plano pago do Claude, Pro ou acima, ou créditos da API) e o **[Homebrew](https://brew.sh)** instalado.
+- Uns **1 GB livre** no disco: o modelo de transcrição tem ~490 MB, e as ferramentas (ffmpeg, yt-dlp, whisper) ocupam ~220 MB.
 
 ## Instalar (5 a 20 minutos na primeira vez)
 
@@ -53,15 +56,17 @@ Ele te faz até 3 perguntas e entrega o roteiro.
 
 Outros pedidos:
 
-- `compara estes 3: <link> <link> <link>`: analisa até 3 vídeos, põe os números lado a lado e recomenda uma forma.
+- `compara estes: <link> <link> <link>`: até 5 vídeos, do seu nicho e de outros. Números lado a lado, o que se repete entre nichos e uma recomendação.
+- `mistura esses dois: <link> <link>`: o formato de um com o ângulo ou o gancho do outro.
 - `usa a forma <nome>`: escreve com uma forma que você já analisou antes, sem baixar o vídeo de novo.
-- `mistura esses dois: <link> <link>`: a estrutura de um com o gancho do outro.
+- `revisa meu roteiro: <cole o roteiro>` (com ou sem links de referência): nota por batida, o porquê do que está fraco, e reescreve só o que precisa.
+- `muda meu público`: refaz as 3 perguntas sobre quem assiste.
 
 **O que você recebe**
 
-- O roteiro em tabela (`Tempo | Fala | Na tela | Corte`), 3 ganchos para testar, a legenda do post, o primeiro comentário e a palavra-chave.
+- O roteiro em tabela (`Tempo | Fala | Na tela | Corte | Por quê`), 3 ganchos para testar, a legenda do post, o primeiro comentário e a palavra-chave.
 - Na Mesa, em `roteiros/`: uma página `.html` com o roteiro em letra grande e um teleprompter (rola sozinho, play/pausa, velocidade). Ao lado, a legenda `.srt` no ritmo da referência.
-- **Para gravar lendo no iPhone:** coloque o `.html` no iCloud Drive (ou mande por AirDrop e salve em Arquivos), abra no app **Arquivos**, toque em compartilhar e escolha **Safari**. A pré-visualização do Arquivos não roda o teleprompter.
+- **Para gravar lendo no celular (iPhone):** coloque o `.html` no iCloud Drive (ou mande por AirDrop e salve em Arquivos), abra no app **Arquivos**, toque em compartilhar e escolha **Safari**. A pré-visualização do Arquivos não roda o teleprompter.
 
 **Antes e depois** (mesmo Reel de referência, tema "um agente que responde meus e-mails"):
 
@@ -72,15 +77,17 @@ Outros pedidos:
 | Números inventados ("respondido às 8") | Os seus 41 rascunhos, e `[teu print aqui]` onde falta prova |
 | Virada igual à do original | Virada com a sua opinião: "ele não manda nada sozinho, e é por isso que funciona" |
 | 4 frases iguais às do original | Teste: nenhuma frase copiada |
+| Copia os passos: afirmação, lista, CTA | Guarda o porquê de cada passo: a lacuna de curiosidade do gancho, a prova no meio, a troca no CTA |
+| "Você já se perguntou por que...?" e "não é só X, é Y" | Teste anti-IA: abre no fato, sem fórmula de texto gerado |
 
-<sub>Exemplo de um teste real. O seu sai com a sua história e o ritmo do vídeo que você mandar.</sub>
+<sub>As cinco primeiras linhas são de um teste real; as duas últimas mostram o que os testes novos apontam. O seu sai com a sua história e o ritmo do vídeo que você mandar.</sub>
 
-## O que fica no Mac e o que vai para a internet
+## O que fica no seu computador e o que vai para a internet
 
-- **O vídeo** é baixado para uma pasta temporária no seu Mac, analisado ali e **apagado logo depois**. Ele nunca é enviado para nenhum site. A transcrição e a leitura do texto da tela também rodam no Mac.
-- **Vai para o Claude** (a Anthropic), porque é ele quem faz a análise e escreve: a transcrição, a legenda do post, o texto lido na tela, os quadros do vídeo e as suas respostas.
+- **O vídeo** é baixado para uma pasta temporária no seu computador, analisado ali e **apagado logo depois**. Ele nunca é enviado para nenhum site. A transcrição e a leitura do texto da tela também rodam no seu computador.
+- **Vai para o Claude** (a Anthropic), porque é ele quem faz a análise e escreve: a transcrição, a legenda do post, o texto lido na tela, os quadros do vídeo, as suas respostas e o roteiro que você pedir para revisar.
 - **O download** fala com o site do vídeo (Instagram, TikTok, YouTube ou X). A instalação baixa as ferramentas pelo Homebrew e o modelo de transcrição do Hugging Face.
-- **Fica no seu Mac**: o roteiro (`.html` e `.srt`) em `roteiros/` na Mesa, e as fichas de forma em `~/.claude/roteiro/formas/`.
+- **Fica no seu computador**: o roteiro (`.html` e `.srt`) em `roteiros/` na Mesa, as fichas de forma em `~/.claude/roteiro/formas/` e o perfil do seu público em `~/.claude/roteiro/publico.md`.
 - **O que é apagado e quando**: o vídeo baixado é apagado logo após a análise; quadros e transcrição são apagados no fim da conversa ou, no máximo, na próxima vez que você usar a skill. (Se você fechar a janela antes do fim, a próxima análise apaga as pastas que tenham mais de 2 horas.) Se a análise der erro ou você interromper, a pasta é apagada na hora.
 
 ## Bom saber
@@ -90,9 +97,15 @@ Outros pedidos:
 - **O download falhou de repente:** os sites mudam. Rode `brew upgrade yt-dlp` e tente de novo.
 - **Vídeo sem fala ou só com música:** ele avisa que a transcrição não é confiável e trabalha com os cortes, o texto na tela e a legenda.
 - **Música por baixo da voz:** as pausas são medidas pelo tempo entre as palavras, e ele avisa que mediu assim.
+- **O teste de cara de IA** é uma lista de marcas comuns de texto gerado, em português. Ele aponta, o Claude reescreve. Não garante que ninguém vá achar que foi IA; garante que essas marcas não estão lá.
 - **O teste de cópia** aponta qualquer trecho de 4 palavras ou mais em sequência igual à fala, ao texto na tela ou à legenda do original (também quando o original é em outra língua: ele compara com a tradução). É uma checagem automática, **não é garantia jurídica**.
 - **Custo:** cada vídeo gasta pouco do seu plano, porque ele olha uma ou duas folhas com os quadros, e não quadro por quadro.
 
+## Créditos
+
+- **Princípios de conteúdo** inspirados na skill [content-principles](https://github.com/aiwithremy/content-principles), de Remy Gaskell ([AI with Remy](https://www.instagram.com/aiwithremy)): escrever para uma pessoa só, cada linha fazer querer a próxima, abrir a pergunta antes de responder, trocar o geral pelo específico, desarmar a dúvida que faz rolar a tela. Aquele repositório não tem licença, então nenhum texto foi copiado: as ideias foram reescritas aqui com outras palavras.
+- **Análise da edição** inspirada no [rea-video](https://github.com/JuneYaooo/rea-video), de JuneYaooo (licença Apache-2.0): o tipo de imagem de cada plano (rosto, tela gravada, cartão de texto, IA), enquadramento, jump cut e punch-in, se os cortes caem nas pausas da fala, e a diferença entre legenda e texto de destaque. Nenhum código foi copiado; as ideias foram reimplementadas aqui.
+
 ---
 
-<p align="center">Feito por <a href="https://instagram.com/agentephill">@agentephill</a> · Licença MIT</p>
+<p align="center">Feito por <a href="https://instagram.com/agentephill">@agentephill</a> · Grátis, licença MIT</p>
