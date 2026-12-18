@@ -16,6 +16,7 @@ Funciona com Reels, TikToks, YouTube Shorts e vídeos do X, de até 3 minutos.
 |---|---|
 | 👥 **Conhece o seu público** | Antes de tudo, até 3 perguntas: quem assiste, a dor e o desejo, e as palavras que essas pessoas usam. Ele guarda e usa nas próximas vezes. |
 | 🎬 **Assiste** | Baixa o vídeo, transcreve a fala com o tempo de cada frase, marca cada corte no segundo e lê o texto que aparece na tela. |
+| 💡 **Explica o vídeo** | Mandou só o link? Ele conta o que o vídeo diz, o que ele cita, o que fazer agora e o que não deu para confirmar. Sem perguntas e sem roteiro. |
 | 📏 **Mede a forma** | Quantos planos e quanto dura cada um, quanto dura o gancho, quando a fala começa, palavras por segundo, pausas, se os cortes caem nas pausas e onde o volume sobe. Em vídeo de animação, sem cortes, ele acha as batidas pela troca do texto na tela. |
 | 🧠 **Explica o porquê** | Para cada batida: o que ela faz e por que funciona na cabeça de quem assiste (lacuna de curiosidade, quebra de padrão, prova, especificidade, loop aberto, recompensa...). |
 | 🧩 **Separa tópico e formato** | O ângulo do assunto (e por que o seu público liga) de um lado; a estrutura e a edição do outro. Dá para pegar o formato de um vídeo e o ângulo de outro. |
@@ -56,6 +57,7 @@ Ele te faz até 3 perguntas e entrega o roteiro.
 
 Outros pedidos:
 
+- `<link>` sozinho, ou `me explica: <link>`: o que o vídeo ensina e o passo a passo para usar.
 - `compara estes: <link> <link> <link>`: até 5 vídeos, do seu nicho e de outros. Números lado a lado, o que se repete entre nichos e uma recomendação.
 - `mistura esses dois: <link> <link>`: o formato de um com o ângulo ou o gancho do outro.
 - `usa a forma <nome>`: escreve com uma forma que você já analisou antes, sem baixar o vídeo de novo.

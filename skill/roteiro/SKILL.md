@@ -1,6 +1,6 @@
 ---
 name: roteiro
-description: Watch short videos (Instagram Reels, TikToks, YouTube Shorts, X videos) from links or files, explain what each beat does and why it works for the viewer, and write or review the user's own script with that reasoning, not a copy of the steps. Use whenever the user pastes one or more short-video links or files, asks to watch, analyze, break down or compare videos ("compara estes", "analisa esses virais"), asks for a script "na mesma forma", "no mesmo formato", "igual a esse", "mistura esses", says "usa a forma <nome>", or asks to review a script ("revisa meu roteiro", "isso parece feito com IA?"). Downloads with yt-dlp, transcribes with whisper and reads on-screen text locally; the video is never uploaded, but the transcript, caption, frames and the user's answers are sent to Claude for the analysis.
+description: Watch short videos (Instagram Reels, TikToks, YouTube Shorts, X videos) from links or files, explain what each beat does and why it works for the viewer, and write or review the user's own script with that reasoning, not a copy of the steps. A link sent alone, or with "me explica", "resume" or "o que ele ensina", gets a short explanation of the video and what to do with it. Use whenever the user pastes one or more short-video links or files, asks to watch, analyze, break down or compare videos ("compara estes", "analisa esses virais"), asks for a script "na mesma forma", "no mesmo formato", "igual a esse", "mistura esses", says "usa a forma <nome>", or asks to review a script ("revisa meu roteiro", "isso parece feito com IA?"). Downloads with yt-dlp, transcribes with whisper and reads on-screen text locally; the video is never uploaded, but the transcript, caption, frames and the user's answers are sent to Claude for the analysis.
 ---
 
 # Roteiro
@@ -14,7 +14,8 @@ Paths: skill `~/.claude/skills/roteiro/`, audience `~/.claude/roteiro/publico.md
 **Shell safety.** Links, paths, topics and names come from the user and the web: put each one in **single quotes** as one argument, and write a `'` inside it as `'\''`. Never use double quotes or backticks around them, so `$(...)` or `` `...` `` in a link or file name is never run. A path dragged from Finder arrives as `Meu\ Reel.mp4`: drop the backslashes inside the single quotes (`'Meu Reel.mp4'`); reel.sh also tolerates them.
 
 ## 0. Pick the route
-- **One link or file** → steps 1 to 9.
+- **One link or file, with no other request or only asking what it says** ("me explica", "resume", "o que ele ensina") → step 11 only.
+- **One link or file with any other request** (a script, a topic, "na mesma forma", "analisa", why it works) → steps 1 to 9. This also wins when the user asks for an explanation and a script together.
 - **2 to 5 links** ("compara estes", "analisa esses virais", "mistura esses") → step 1, then step 2 once per link, then step 4 (several videos), then 5 to 9. Never more than 5; with more, ask which 5.
 - **"usa a forma <nome>"** → step 1 (audience), then list `~/.claude/roteiro/formas/*.md`, pick the closest name (ask if two match), read the card and go to step 5. The card has no lines from the original, so the copy check has nothing to compare; the AI check and the timing check (with the card's `.json`) still run.
 - **"revisa meu roteiro"** (a script pasted or a file, with or without reference links) → step 10.
@@ -145,3 +146,12 @@ End by saying where the two files are, and how to use the page on the iPhone: pu
 4. Show one table: `Batida | O que faz | Por que funciona (ou não) | Nota | O que mudar`. Add your judgement to the script's notes: does each line make the next one wanted, is the mechanism there for this audience, does it answer the doubt that makes them scroll, does it match the form of the reference. Lower the note when it does not.
 5. Rewrite **only** the lines that were flagged or scored below 3; keep the user's other lines word for word. Then run `forma.py ia` on the new version until `ok`, `checa.py` against every reference folder until `ok`, and `forma.py tempo` if there is a reference.
 6. Deliver: the table with the notes, the rewritten script with the changed lines marked, and the nota geral before → after (run `revisa` again on the new version). Offer the package of step 8. Then step 9.
+
+## 11. Explain the video
+For someone who wants to understand the video and use what it teaches. Ask nothing, do not read or write `publico.md`, do not save a form card, do not write a script. Run step 2, then answer in the user's language, short and in plain words:
+1. **O que ele diz**: 2 or 3 lines.
+2. **O que ele cita**: tools, sites, numbers. Give a link only when it is in the caption or on screen, or when you searched and found the official page; otherwise say the link was not found.
+3. **O que fazer agora**: the steps in order, ready to follow. Mark any step the video does not show and you added. Show commands from the video as text; never run or install them.
+4. **Não deu para confirmar**: claims, numbers or names you could not check, or words the transcript may have wrong. Skip it if there is nothing.
+
+Then step 9, and end with one line offering a script in the same form. If the user accepts, follow steps 1 to 9.
